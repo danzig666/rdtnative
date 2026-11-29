@@ -125,6 +125,14 @@ pub struct PostScreen {
     want_sort: Option<CommentSort>,
     /// The load of the whole thread whose visit was last recorded (its `fetched_at`).
     seen_sent: u64,
+    /// Where the last visit left the post column (scroll, part under focus): applied once it is
+    /// laid out.
+    restore_left: Cell<Option<(f32, Option<usize>)>>,
+    /// Where the last visit left the comments (scroll, comment under focus): applied once they
+    /// are there.
+    restore_right: RefCell<Option<(f32, Option<String>)>>,
+    /// The element last under focus on this page (what the next visit returns to).
+    last_elem: Cell<Option<u32>>,
     state: State,
 }
 
@@ -232,6 +240,9 @@ impl PostScreen {
             live: Live::default(),
             want_sort: None,
             seen_sent: 0,
+            restore_left: Cell::new(None),
+            restore_right: RefCell::new(None),
+            last_elem: Cell::new(None),
         }
     }
 
@@ -366,6 +377,27 @@ impl PostScreen {
             })
             .collect();
         self.left.set_heights(&heights);
+        if let Some((scroll, part)) = self.restore_left.take() {
+            self.left.jump(scroll);
+            if let Some(i) = part.filter(|&i| i < self.left.len()) {
+                self.initial_focus_done.set(true);
+                self.focus_req.set(Some(self.left.elem(i)));
+            }
+        }
+    }
+
+    /// Where this page is being left, for the next visit.
+    fn place(&self) -> store::ThreadPlace {
+        let at = self.last_elem.get();
+        store::ThreadPlace {
+            left: self.left.scroll(),
+            right: self.right.scroll(),
+            comment: at.and_then(|e| self.right.index(e)).and_then(|i| match self.rows.borrow().get(i) {
+                Some(CItem::Comment { name, .. }) => Some(name.clone()),
+                _ => None,
+            }),
+            post_part: at.and_then(|e| self.left.index(e)),
+        }
     }
 
     fn relayout_right(&self, cx: &Cx<'_, RdHost>) {
@@ -397,6 +429,16 @@ impl PostScreen {
             if let Some(j) = rows.iter().position(|r| matches!(r, CItem::Comment { name: n, .. } if *n == name)) {
                 self.right.shift(self.right.top(j).unwrap_or(was) - was);
                 self.focus_req.set(Some(self.right.elem(j)));
+            }
+        }
+        if !rows.is_empty() {
+            if let Some((scroll, comment)) = self.restore_right.borrow_mut().take() {
+                self.right.jump(scroll);
+                let at = comment.and_then(|c| rows.iter().position(|r| matches!(r, CItem::Comment { name, .. } if *name == c)));
+                if let Some(j) = at {
+                    self.initial_focus_done.set(true);
+                    self.focus_req.set(Some(self.right.elem(j)));
+                }
             }
         }
         *self.rows.borrow_mut() = rows;
@@ -750,6 +792,13 @@ impl Machine<RdHost> for PostScreen {
         match ev {
             ScreenEvent::Mount => {
                 fx.push(Fx::App(RdFx::MarkRead(self.id.clone())));
+                // Back on a post read before: where it was left, not the linked comment or the
+                // first one.
+                if let Some(p) = cx.views.store.place(&self.key) {
+                    self.landed.set(true);
+                    self.restore_left.set(Some((p.left, p.post_part)));
+                    *self.restore_right.borrow_mut() = Some((p.right, p.comment.clone()));
+                }
                 self.since = cx.views.store.seen.get(&self.id).map(|v| v.at);
                 self.arrived_before = self.thread(cx).map(|t| t.arrived.clone()).unwrap_or_default();
                 let live = self.item(cx).map(|it| self.looks_live(it));
@@ -766,6 +815,7 @@ impl Machine<RdHost> for PostScreen {
                 }
             }
             ScreenEvent::Unmount => {
+                fx.push(Fx::App(RdFx::KeepPlace(self.key.clone(), self.place())));
                 // The visit, for the next one's new comments (a comment's thread is not the
                 // whole post).
                 if let (None, Some(t), Some(it)) = (&self.comment, self.thread(cx), self.item(cx)) {
@@ -794,8 +844,10 @@ impl Machine<RdHost> for PostScreen {
                 }
                 if let Some(i) = self.right.index(to.elem) {
                     self.right.on_focus(i, *by == By::Pointer);
+                    self.last_elem.set(Some(to.elem));
                 } else if let Some(i) = self.left.index(to.elem) {
                     self.left.on_focus(i, *by == By::Pointer);
+                    self.last_elem.set(Some(to.elem));
                 }
                 fx.invalidate(plx_machine::present::Provenance::Input);
             }

@@ -241,6 +241,8 @@ pub enum RdFx {
     EditPrefs(fn(&mut crate::prefs::Prefs, &str), String),
     /// A subreddit's feed was opened: it goes first in the recent subreddits.
     VisitSub(String),
+    /// A post's page was left here (thread key): the next visit opens where it was.
+    KeepPlace(String, crate::store::ThreadPlace),
     /// A typed text arrived for `Typing`.
     Typed(Typing, String),
     SignInStart,
@@ -2583,6 +2585,7 @@ impl Rig<RdHost> for AppRig {
                     self.store.bump();
                 }
             }
+            RdFx::KeepPlace(key, place) => self.store.keep_place(key, place),
             RdFx::Typed(t, text) => self.typed(from, t, text),
             RdFx::SignInStart => {
                 self.signin_from = Some(from);

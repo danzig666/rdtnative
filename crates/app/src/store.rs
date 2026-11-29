@@ -272,6 +272,23 @@ pub struct HiddenPost {
     pub until_ms: u32,
 }
 
+/// Where a post's page was left: its columns' scroll and the row under focus, for the next visit
+/// in this run of the app.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ThreadPlace {
+    /// The post column's scroll.
+    pub left: f32,
+    /// The comment column's scroll.
+    pub right: f32,
+    /// The comment under focus (its name), or none.
+    pub comment: Option<String>,
+    /// The post column's part under focus, when the focus was there.
+    pub post_part: Option<usize>,
+}
+
+/// How many threads' places are kept (the oldest go first).
+pub const PLACES_MAX: usize = 100;
+
 #[derive(Clone, Debug)]
 pub struct ThreadState {
     pub tree: Vec<Node>,
@@ -449,6 +466,8 @@ pub struct Store {
     /// Posts opened before, with their comment counts then.
     pub seen: crate::seen::SeenPosts,
     pub posts: HashMap<String, PostItem>,
+    /// Where each thread's page was left (by thread key), newest last.
+    pub places: Vec<(String, ThreadPlace)>,
     pub feeds: HashMap<FeedKey, FeedState>,
     pub threads: HashMap<String, ThreadState>,
     pub about: HashMap<String, SubAbout>,
@@ -509,6 +528,7 @@ impl Store {
             read: load_read(),
             seen: crate::seen::load(),
             posts: HashMap::new(),
+            places: Vec::new(),
             feeds: HashMap::new(),
             threads: HashMap::new(),
             about: HashMap::new(),
@@ -652,6 +672,22 @@ impl Store {
         self.gen = self.gen.wrapping_add(1);
     }
 
+    /// Where thread `key`'s page was left.
+    pub fn place(&self, key: &str) -> Option<&ThreadPlace> {
+        self.places.iter().rev().find(|(k, _)| k == key).map(|(_, p)| p)
+    }
+
+    /// Remembers where thread `key`'s page was left (nothing else changes on screen, so the
+    /// generation stays).
+    pub fn keep_place(&mut self, key: String, place: ThreadPlace) {
+        self.places.retain(|(k, _)| *k != key);
+        self.places.push((key, place));
+        if self.places.len() > PLACES_MAX {
+            let over = self.places.len() - PLACES_MAX;
+            self.places.drain(..over);
+        }
+    }
+
     /// Takes post `id` out of every feed; returns where it was (for [`Store::unhide`]).
     pub fn hide_post(&mut self, id: &str) -> Vec<(FeedKey, usize)> {
         let mut places = Vec::new();
@@ -750,6 +786,22 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         set_data_dir(dir);
         Store::new()
+    }
+
+    #[test]
+    fn places_keep_the_newest_and_drop_the_oldest() {
+        let mut st = blank();
+        let at = |c: &str| ThreadPlace { left: 0.0, right: 120.0, comment: Some(c.into()), post_part: None };
+        st.keep_place("a".into(), at("t1_x"));
+        st.keep_place("a".into(), at("t1_y"));
+        assert_eq!(st.places.len(), 1);
+        assert_eq!(st.place("a").and_then(|p| p.comment.as_deref()), Some("t1_y"));
+        for i in 0..PLACES_MAX + 5 {
+            st.keep_place(format!("p{i}"), at("t1_z"));
+        }
+        assert_eq!(st.places.len(), PLACES_MAX);
+        assert!(st.place("a").is_none());
+        assert!(st.place(&format!("p{}", PLACES_MAX + 4)).is_some());
     }
 
     fn feed(ids: &[&str]) -> FeedState {

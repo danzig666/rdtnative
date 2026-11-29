@@ -152,6 +152,12 @@ pub struct FeedScreen {
     pv_sig: RefCell<(String, u32, u32)>,
     /// Comments in the preview whose spoilers were revealed.
     pv_revealed: RefCell<HashSet<String>>,
+    /// Where the preview was left on each post (scroll, comment under focus).
+    pv_places: RefCell<HashMap<String, (f32, Option<String>)>>,
+    /// The shown post's place, waiting for its comments to be laid out.
+    pv_pending: RefCell<Option<(f32, Option<String>)>>,
+    /// The comment last under focus in the preview (none: the post).
+    pv_last: RefCell<Option<String>>,
     /// The feed's `gen` and the store's `resume_gen` last looked at (results only show in the store).
     watched: (Option<u32>, u32),
     /// Posts shown when the feed last changed, and how many pages in a row were fetched by
@@ -346,6 +352,9 @@ impl FeedScreen {
             pv_rows: Default::default(),
             pv_sig: Default::default(),
             pv_revealed: Default::default(),
+            pv_places: Default::default(),
+            pv_pending: Default::default(),
+            pv_last: Default::default(),
             watched: (None, cx.views.store.resume_gen),
             shown_n: 0,
             auto_pages: 0,
@@ -893,6 +902,18 @@ impl FeedScreen {
         cx.focus.current.is_some_and(|k| k.entry == self.entry && self.pv.index(k.elem).is_some())
     }
 
+    /// Where focus goes into the preview: the comment last read there when it is in view, else
+    /// the first row in view (the post, at the top).
+    fn pv_entry(&self) -> FocusKey<u32> {
+        if self.pv.len() == 0 {
+            return self.pv.key(0);
+        }
+        let vis = self.pv.visible();
+        let last = self.pv_last.borrow().clone();
+        let at = last.and_then(|c| self.pv_rows.borrow().iter().position(|r| matches!(r, CItem::Comment { name, .. } if *name == c))).map(|j| j + 1);
+        self.pv.key(at.filter(|j| vis.contains(j)).unwrap_or(vis.start.min(self.pv.len() - 1)))
+    }
+
     /// The preview's comment row under focus.
     fn pv_comment(&self, cx: &Cx<'_, RdHost>) -> Option<CItem> {
         let i = self.pv.focused(cx)?.checked_sub(1)?;
@@ -917,8 +938,19 @@ impl FeedScreen {
             return;
         }
         if self.pv_sig.borrow().0 != sig.0 {
-            // Another post: from its top, spoilers hidden again.
+            // Another post: the one left keeps its place; this one opens where it was left, or
+            // from its top. Spoilers are hidden again.
+            let was = self.pv_sig.borrow().0.clone();
+            if !was.is_empty() {
+                let mut places = self.pv_places.borrow_mut();
+                if places.len() >= 200 {
+                    places.clear();
+                }
+                places.insert(was, (self.pv.scroll(), self.pv_last.borrow_mut().take()));
+            }
             self.pv.to_top();
+            *self.pv_last.borrow_mut() = None;
+            *self.pv_pending.borrow_mut() = self.pv_places.borrow().get(&sig.0).cloned();
             self.pv_revealed.borrow_mut().clear();
         }
         *self.pv_sig.borrow_mut() = sig;
@@ -930,6 +962,12 @@ impl FeedScreen {
         let mut heights = vec![head_layout(it, w, inner.h, Self::thumbs_on(cx)).h];
         heights.extend(rows.iter().map(|c| ctree::height(c, w)));
         self.pv.set_heights(&heights);
+        if !rows.is_empty() {
+            if let Some((scroll, comment)) = self.pv_pending.borrow_mut().take() {
+                self.pv.jump(scroll);
+                *self.pv_last.borrow_mut() = comment;
+            }
+        }
         *self.pv_rows.borrow_mut() = rows;
     }
 
@@ -1227,6 +1265,10 @@ impl Machine<RdHost> for FeedScreen {
                 } else if let Some(i) = self.pv.index(to.elem) {
                     self.nav_open.set(false);
                     self.pv.on_focus(i, *by == By::Pointer);
+                    *self.pv_last.borrow_mut() = self.pv_comment(cx).and_then(|c| match c {
+                        CItem::Comment { name, .. } => Some(name),
+                        _ => None,
+                    });
                     // In the preview: the whole thread, not just the light first load.
                     if let Some(it) = self.preview_post(cx) {
                         fx.push(Fx::App(RdFx::LoadThread { id: it.post.id.clone(), sort: None, reload: false }));
@@ -1366,10 +1408,8 @@ impl Focusable<RdHost> for FeedScreen {
                         None => Step::Edge,
                     }
                 }
-                _ => match self.pv.neighbour(key, dir) {
-                    Step::Edge if dir == Dir::Up => Step::Move(FocusKey { entry: self.entry, elem: BAR_BASE + self.bar_items(cx).len().saturating_sub(1) as u32 }),
-                    s => s,
-                },
+                // Up at the top stays on the post (the bar is a Left and an Up away).
+                _ => self.pv.neighbour(key, dir),
             };
         }
         if key.elem >= BAR_BASE {
@@ -1398,7 +1438,7 @@ impl Focusable<RdHost> for FeedScreen {
             }
             Step::Edge if dir == Dir::Left => open_nav(self),
             // Two panes: Right goes over to the preview.
-            Step::Edge if dir == Dir::Right && self.layout == Layout::Split => Step::Move(FocusKey { entry: self.entry, elem: PREVIEW_ELEM }),
+            Step::Edge if dir == Dir::Right && self.layout == Layout::Split => Step::Move(self.pv_entry()),
             // Right at the end of a card row goes on to the next row.
             Step::Edge if dir == Dir::Right => match self.flow.index(key.elem) {
                 Some(i) if i + 1 < self.flow.len() => {
@@ -1466,7 +1506,7 @@ impl Focusable<RdHost> for FeedScreen {
     fn seat(&self, g: GroupId, _from: Placed, _cx: &Cx<'_, RdHost>) -> FocusKey<u32> {
         match g {
             G_POSTS if self.flow.len() > 0 => self.flow.key(self.flow.visible().start.min(self.flow.len() - 1)),
-            G_PREVIEW => self.pv.key(0),
+            G_PREVIEW => self.pv_entry(),
             G_NAV => self.nav.key(0),
             _ => FocusKey { entry: self.entry, elem: BAR_BASE },
         }
