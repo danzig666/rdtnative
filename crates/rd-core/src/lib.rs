@@ -2,6 +2,7 @@
 //! `yt-core`). Every user supplies their own Reddit "installed app" client ID; this crate never
 //! contains one.
 
+pub mod article;
 pub mod auth;
 pub mod comments;
 pub mod config;

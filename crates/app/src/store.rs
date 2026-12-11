@@ -286,6 +286,24 @@ pub struct ThreadPlace {
     pub post_part: Option<usize>,
 }
 
+/// A web link in reader mode: its article as it stands, and how far down it was read.
+#[derive(Clone, Debug)]
+pub struct Reading {
+    pub state: ArticleState,
+    pub scroll: f32,
+}
+
+#[derive(Clone, Debug)]
+pub enum ArticleState {
+    Loading,
+    Ready(std::sync::Arc<rd_core::article::Article>),
+    /// No readable article there (or it did not load).
+    Failed,
+}
+
+/// How many links' articles are kept (the oldest go first).
+pub const ARTICLES_MAX: usize = 12;
+
 /// How many threads' places are kept (the oldest go first).
 pub const PLACES_MAX: usize = 100;
 
@@ -468,6 +486,8 @@ pub struct Store {
     pub posts: HashMap<String, PostItem>,
     /// Where each thread's page was left (by thread key), newest last.
     pub places: Vec<(String, ThreadPlace)>,
+    /// Links opened in reader mode (by address), newest last.
+    pub articles: Vec<(String, Reading)>,
     pub feeds: HashMap<FeedKey, FeedState>,
     pub threads: HashMap<String, ThreadState>,
     pub about: HashMap<String, SubAbout>,
@@ -529,6 +549,7 @@ impl Store {
             seen: crate::seen::load(),
             posts: HashMap::new(),
             places: Vec::new(),
+            articles: Vec::new(),
             feeds: HashMap::new(),
             threads: HashMap::new(),
             about: HashMap::new(),
@@ -685,6 +706,29 @@ impl Store {
         if self.places.len() > PLACES_MAX {
             let over = self.places.len() - PLACES_MAX;
             self.places.drain(..over);
+        }
+    }
+
+    /// Link `url` in reader mode, if it was opened.
+    pub fn reading(&self, url: &str) -> Option<&Reading> {
+        self.articles.iter().find(|(u, _)| u == url).map(|(_, r)| r)
+    }
+
+    /// Sets link `url`'s article (keeping how far it was read), newest last.
+    pub fn set_article(&mut self, url: String, state: ArticleState) {
+        let scroll = self.reading(&url).map_or(0.0, |r| r.scroll);
+        self.articles.retain(|(u, _)| *u != url);
+        self.articles.push((url, Reading { state, scroll }));
+        if self.articles.len() > ARTICLES_MAX {
+            let over = self.articles.len() - ARTICLES_MAX;
+            self.articles.drain(..over);
+        }
+    }
+
+    /// Remembers how far link `url` was read.
+    pub fn keep_read_at(&mut self, url: &str, scroll: f32) {
+        if let Some((_, r)) = self.articles.iter_mut().find(|(u, _)| u == url) {
+            r.scroll = scroll;
         }
     }
 

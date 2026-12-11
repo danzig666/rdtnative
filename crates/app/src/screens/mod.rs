@@ -7,6 +7,7 @@ pub mod menu;
 pub mod player;
 pub mod post;
 pub mod profile;
+pub mod reader;
 pub mod settings;
 pub mod signin;
 pub mod subinfo;

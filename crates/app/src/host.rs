@@ -243,6 +243,10 @@ pub enum RdFx {
     VisitSub(String),
     /// A post's page was left here (thread key): the next visit opens where it was.
     KeepPlace(String, crate::store::ThreadPlace),
+    /// Fetch a web link's article for reader mode (again, if it failed before).
+    LoadArticle(String),
+    /// How far a link was read in reader mode (scroll in px).
+    KeepReadAt(String, f32),
     /// A typed text arrived for `Typing`.
     Typed(Typing, String),
     SignInStart,
@@ -349,6 +353,7 @@ impl Mounter<RdHost> for Mount {
             RdArg::Feed(f) => Box::new(feed::FeedScreen::new(entry, f.clone(), cx)),
             RdArg::Post { id, comment } => Box::new(post::PostScreen::new(entry, id.clone(), comment.clone())),
             RdArg::Viewer { id, index } => Box::new(viewer::ViewerScreen::new(entry, id.clone(), *index)),
+            RdArg::Link(url) if rd_core::article::readable(url) => Box::new(reader::ReaderScreen::new(entry, url.clone())),
             RdArg::Link(url) => Box::new(viewer::LinkScreen::new(entry, url.clone())),
             RdArg::Settings => Box::new(settings::SettingsScreen::root(entry)),
             RdArg::SettingsPage(i) => Box::new(settings::SettingsScreen::page(entry, *i)),
@@ -398,6 +403,7 @@ enum Work {
     /// An action went through, or failed with this message.
     Action { undo: Option<Box<dyn FnOnce(&mut Store) + Send>>, error: Option<String>, ok_toast: Option<String> },
     Replied { parent: String, post: String, result: Result<Option<Node>, String> },
+    Article { url: String, result: Result<rd_core::article::Article, String> },
     /// `/api/v1/me`; `asked` is the unread-count generation it was asked in (`None`: it failed).
     Me { epoch: u64, asked: u32, name: Option<String>, unread: Option<i64> },
     Inbox { epoch: u64, result: Result<Vec<Message>, String> },
@@ -838,6 +844,16 @@ impl AppRig {
                         Err(e) => self.store.toast(format!("Couldn't load more comments: {e}"), now),
                     }
                 }
+            }
+            Work::Article { url, result } => {
+                let state = match result {
+                    Ok(a) => store::ArticleState::Ready(Arc::new(a)),
+                    Err(e) => {
+                        crate::log(&format!("reader {}: {e}", media::host(&url)));
+                        store::ArticleState::Failed
+                    }
+                };
+                self.store.set_article(url, state);
             }
             Work::Imgur { id, media } => {
                 self.store.imgur_pending.remove(&id);
@@ -2586,6 +2602,16 @@ impl Rig<RdHost> for AppRig {
                 }
             }
             RdFx::KeepPlace(key, place) => self.store.keep_place(key, place),
+            RdFx::LoadArticle(url) => {
+                if !matches!(self.store.reading(&url).map(|r| &r.state), Some(store::ArticleState::Loading | store::ArticleState::Ready(_))) {
+                    self.store.set_article(url.clone(), store::ArticleState::Loading);
+                    self.spawn(from, "reader", move || {
+                        let result = rd_core::article::load(&url, "", None).map_err(|e| e.to_string());
+                        Work::Article { url, result }
+                    });
+                }
+            }
+            RdFx::KeepReadAt(url, scroll) => self.store.keep_read_at(&url, scroll),
             RdFx::Typed(t, text) => self.typed(from, t, text),
             RdFx::SignInStart => {
                 self.signin_from = Some(from);

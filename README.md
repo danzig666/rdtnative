@@ -44,8 +44,11 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   List, Large, Compact and Dense (one line per post).
 - **Posts:** pictures, galleries with captions, v.redd.it videos, GIFs, Imgur, RedGIFs, YouTube
   (opens in ytnative or LG's YouTube app), crossposts, and Reddit markdown (headings, quotes,
-  lists, code, tables, spoilers, links). Links open in the TV's browser or as a QR code for a
-  phone.
+  lists, code, tables, spoilers, links).
+- **Reader mode:** a link to an article opens as plain text, without the site's pictures, ads or
+  scripts: Up and Down scroll, CH▲▼ by the page, Left lists the links in it to read next, and it
+  reopens where you left it. OK shows a QR code for a phone, and again opens the page in the
+  TV's browser. Other links open in the TV's browser or as a QR code.
 - **Comments:** threaded with coloured depth rails; collapse with OK; "load more" and "continue
   this thread" in place; pictures and GIFs in comments; Left goes to the parent, Right to the
   next thread. Links to a comment open on that comment. Comments new since your last visit are
