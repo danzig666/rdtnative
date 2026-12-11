@@ -1,7 +1,8 @@
 //! Reader mode: a web link's article as plain text, without its pictures, scripts or ads. Up and
 //! Down scroll (CH▲▼ by the page), Left lists the links in it (OK reads one), OK shows a QR code
-//! for a phone and, pressed again, opens the page in the TV's browser. A page with no readable
-//! article shows the QR code straight away.
+//! for a phone and, pressed again, opens the page in the TV's browser, Right goes to the comments
+//! of the post it came from, Red fetches it again. A page with no readable article shows the QR
+//! code straight away.
 
 use super::common::{self, Color, Hint, State};
 use crate::host::{RdArg, RdFx, RdHost, RdMsg};
@@ -12,7 +13,7 @@ use plx_machine::machine::{Cx, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Ha
 use plx_machine::present::Provenance;
 use plx_ui::frame::Budget;
 use plx_ui::qr::QrCode;
-use plx_ui::screen::{AxisMask, At, Dir, DrawFrame, EdgeRule, ElemKind, Focusable, GroupKind, GroupSpec, Placed, RenderStrategy, Screen, Seat, Step};
+use plx_ui::screen::{AxisMask, At, Dir, DrawFrame, EdgeRule, ElemKind, Focusable, GroupKind, GroupSpec, Placed, RenderStrategy, Screen, ScreenArg, Seat, Step};
 use plx_ui::{Painter, Rect};
 use rd_core::article::{Article, Kind};
 use std::borrow::Cow;
@@ -57,6 +58,13 @@ pub struct ReaderScreen {
     restore: Option<f32>,
     over: Over,
     qr: Option<QrCode>,
+    /// Where a glide is going (Up, Down, CH▲▼ ease there when "Smooth scrolling" is on).
+    target: f32,
+    last_ms: u32,
+    /// The post the link came from.
+    post: Option<String>,
+    /// The page under this one is that post's page: Right goes back to it.
+    over_post: bool,
     /// The reader's text size (percent; Settings › Display, or Yellow and Blue here).
     scale: i64,
     /// BACK went down to close what covers the article: its up edge is ours too.
@@ -65,7 +73,7 @@ pub struct ReaderScreen {
 }
 
 impl ReaderScreen {
-    pub fn new(entry: EntryId, url: String) -> Self {
+    pub fn new(entry: EntryId, url: String, post: Option<String>) -> Self {
         ReaderScreen {
             entry,
             state: State(format!("reader {url}")),
@@ -79,6 +87,10 @@ impl ReaderScreen {
             qr: None,
             back_taken: false,
             scale: 100,
+            target: 0.0,
+            last_ms: 0,
+            post,
+            over_post: false,
         }
     }
 
@@ -115,8 +127,39 @@ impl ReaderScreen {
         (self.height - Self::view_h()).max(0.0)
     }
 
-    fn scroll_by(&mut self, d: f32) {
-        self.scroll = (self.scroll + d).clamp(0.0, self.max_scroll());
+    /// Moves the page by `d`: gliding there (keys, with smooth scrolling on) or at once (the wheel
+    /// and the pointer edge, already smooth).
+    fn scroll_by(&mut self, d: f32, glide: bool) {
+        self.target = (self.target + d).clamp(0.0, self.max_scroll());
+        if !glide || !crate::flow::smooth() {
+            self.scroll = self.target;
+        }
+    }
+
+    /// Puts the page at `s` at once.
+    fn put(&mut self, s: f32) {
+        self.scroll = s.clamp(0.0, self.max_scroll());
+        self.target = self.scroll;
+    }
+
+    /// Steps the glide; once per drawn frame.
+    fn animate(&mut self, now_ms: u32) {
+        let dt = now_ms.wrapping_sub(self.last_ms).min(80) as f32;
+        self.last_ms = now_ms;
+        if (self.scroll - self.target).abs() < 0.5 {
+            self.scroll = self.target;
+            return;
+        }
+        self.scroll += (self.target - self.scroll) * (1.0 - (-dt / 45.0).exp());
+        ui::animating();
+    }
+
+    /// The comments of the post the link came from: back to its page, or its comments in place of
+    /// the reader.
+    fn comments(&self, fx: &mut Effects<'_, RdHost>) {
+        let Some(id) = &self.post else { return };
+        let op = if self.over_post { NavOp::Pop } else { NavOp::Replace(RdArg::PostComments { id: id.clone() }) };
+        fx.push(Fx::Nav(op));
     }
 
     fn layout(&mut self, m: &dyn plx_machine::machine::Measure, a: &Arc<Article>) {
@@ -126,7 +169,7 @@ impl ReaderScreen {
             return;
         }
         // Keep the place when the text size changes: the same share of the article.
-        let share = if self.height > 0.0 { self.scroll / self.height } else { 0.0 };
+        let share = if self.height > 0.0 { self.target / self.height } else { 0.0 };
         self.lines.clear();
         let mut y = 0.0;
         let gap = (base as f32 * 0.6).round();
@@ -167,14 +210,14 @@ impl ReaderScreen {
         }
         self.height = y;
         self.laid = Some((a.clone(), base));
-        self.scroll = (share * self.height).clamp(0.0, self.max_scroll());
+        self.put(share * self.height);
     }
 
     /// Read link `i` of the article: a Reddit link in the app, any other one in reader mode.
     fn open_link(&self, url: &str, fx: &mut Effects<'_, RdHost>) {
         match rd_core::listing::parse_reddit_link(url) {
             Some(link) => super::post::open_reddit_link(link, fx),
-            None => fx.push(Fx::Nav(NavOp::Push(RdArg::Link(url.to_string())))),
+            None => fx.push(Fx::Nav(NavOp::Push(RdArg::Link { url: url.to_string(), post: self.post.clone() }))),
         }
     }
 
@@ -211,8 +254,9 @@ impl ReaderScreen {
             return;
         }
         match key {
-            Key::Up => self.scroll_by(-3.0 * lh),
-            Key::Down => self.scroll_by(3.0 * lh),
+            Key::Up => self.scroll_by(-3.0 * lh, true),
+            Key::Down => self.scroll_by(3.0 * lh, true),
+            Key::Right => self.comments(fx),
             Key::Left if n_links > 0 && self.article(cx).is_some() => {
                 // Start from the first link below the top of the screen's text, roughly: the list
                 // keeps the page's order.
@@ -221,7 +265,7 @@ impl ReaderScreen {
             Key::Ok => self.ok(cx, fx),
             _ => {
                 if let Some(d) = plx_ui::consts::page_dir(sym, wcode) {
-                    self.scroll_by(d as f32 * (Self::view_h() - 2.0 * lh));
+                    self.scroll_by(d as f32 * (Self::view_h() - 2.0 * lh), true);
                 }
             }
         }
@@ -249,7 +293,14 @@ impl Machine<RdHost> for ReaderScreen {
             let d = match c {
                 Color::Yellow => -1,
                 Color::Blue => 1,
-                _ => return Handled::Yes,
+                Color::Red => {
+                    self.over = Over::None;
+                    fx.push(Fx::App(RdFx::LoadArticle(self.url.clone(), true)));
+                    fx.push(Fx::App(RdFx::Toast(tr("Loading the page again\u{2026}").to_string())));
+                    fx.invalidate(Provenance::Input);
+                    return Handled::Yes;
+                }
+                Color::Green => return Handled::Yes,
             };
             let sizes = crate::prefs::opt("reader_scale").map_or(&[][..], |o| o.values);
             let now = cx.views.store.prefs.get("reader_scale");
@@ -263,19 +314,19 @@ impl Machine<RdHost> for ReaderScreen {
             return Handled::Yes;
         }
         if let Some(dy) = common::wheel_dy(ev) {
-            self.scroll_by(-dy * Self::line_h(self.body_size()));
+            self.scroll_by(-dy * Self::line_h(self.body_size()), false);
             fx.invalidate(Provenance::Input);
             return Handled::Yes;
         }
         match ev {
             ScreenEvent::Mount => {
                 self.restore = cx.views.store.reading(&self.url).map(|r| r.scroll).filter(|s| *s > 0.0);
-                fx.push(Fx::App(RdFx::LoadArticle(self.url.clone())));
+                fx.push(Fx::App(RdFx::LoadArticle(self.url.clone(), false)));
                 Handled::Yes
             }
             ScreenEvent::Unmount => {
                 if self.laid.is_some() {
-                    fx.push(Fx::App(RdFx::KeepReadAt(self.url.clone(), self.scroll)));
+                    fx.push(Fx::App(RdFx::KeepReadAt(self.url.clone(), self.target)));
                 }
                 Handled::Yes
             }
@@ -337,7 +388,9 @@ impl Focusable<RdHost> for ReaderScreen {
     }
 }
 
-const HINTS: &[Hint] = &[(Some(Color::Yellow), "A\u{2212}"), (Some(Color::Blue), "A+"), (None, "\u{2191}\u{2193} scroll"), (None, "CH\u{25B2}\u{25BC} page"), (None, "\u{2190} links"), (None, "OK QR code \u{b7} browser"), (None, "BACK returns")];
+const HINTS: &[Hint] = &[(Some(Color::Red), "Reload"), (Some(Color::Yellow), "A\u{2212}"), (Some(Color::Blue), "A+"), (None, "\u{2191}\u{2193} scroll"), (None, "CH\u{25B2}\u{25BC} page"), (None, "\u{2190} links"), (None, "OK QR code \u{b7} browser"), (None, "BACK returns")];
+const COMMENTS_HINT: Hint = (None, "\u{2192} comments");
+const FAILED_HINTS: &[Hint] = &[(Some(Color::Red), "Try again"), (None, "OK opens it in the TV's browser"), (None, "BACK returns")];
 const LINK_HINTS: &[Hint] = &[(None, "OK reads it"), (None, "\u{2191}\u{2193} choose"), (None, "BACK returns")];
 const QR_HINTS: &[Hint] = &[(None, "OK opens it in the TV's browser"), (None, "BACK returns")];
 
@@ -352,6 +405,8 @@ impl Screen<RdHost> for ReaderScreen {
         None
     }
     fn prepare(&mut self, _b: &mut Budget, cx: &Cx<'_, RdHost>) {
+        let post_ids = [RdArg::Post { id: String::new(), comment: None }.id(), RdArg::PostComments { id: String::new() }.id()];
+        self.over_post = cx.views.beneath.is_some_and(|b| post_ids.contains(&b));
         if self.qr.is_none() && (self.over == Over::Qr || self.failed(cx)) {
             self.qr = QrCode::new(&self.url).ok().map(|mut q| {
                 q.prepare(QR);
@@ -373,6 +428,11 @@ impl Screen<RdHost> for ReaderScreen {
                 for (i, l) in ui::wrap_lines(m, &self.url, 1400.0, ui::sz(22), false, 3).iter().enumerate() {
                     ui::text_raw(p, l, 960.0, QR.y + QR.h + 60.0 + i as f32 * 34.0, ui::sz(22), ui::FAINT, ui::ALIGN_CENTER, false);
                 }
+                if self.post.is_some() {
+                    common::key_hints(p, m, cx, 1080.0, &common::with_hint(FAILED_HINTS, COMMENTS_HINT));
+                } else {
+                    common::key_hints(p, m, cx, 1080.0, FAILED_HINTS);
+                }
             } else {
                 ui::text(p, "Getting the article\u{2026}", 960.0, 120.0 + ui::sz(40) as f32 * 1.5, ui::sz(28), ui::DIM, ui::ALIGN_CENTER, false);
                 ui::spinner(p, cx.views.now_ms, 960.0, 540.0);
@@ -383,8 +443,9 @@ impl Screen<RdHost> for ReaderScreen {
         self.layout(m, &a);
         // Where it was left last time (the page may be drawn before it is mounted).
         if let Some(s) = self.restore.take() {
-            self.scroll = s.clamp(0.0, self.max_scroll());
+            self.put(s);
         }
+        self.animate(cx.views.now_ms);
         // Header: the site, reading time and how far down.
         let max = self.max_scroll();
         let pct = if max <= 0.0 { 100 } else { (self.scroll / max * 100.0).round() as i32 };
@@ -395,8 +456,9 @@ impl Screen<RdHost> for ReaderScreen {
         ui::fill(p, Rect::new(X0, 96.0, (W * pct as f32 / 100.0).max(4.0), 4.0), 2.0, ui::accent());
         // The article.
         let view = Self::view_h();
-        // Only whole lines under the header (a line cut by it would be unreadable).
-        let first = self.lines.partition_point(|l| l.y < self.scroll - 0.5);
+        // The text slides under the header (clipped there).
+        let first = self.lines.partition_point(|l| l.y + Self::line_h(l.size) < self.scroll);
+        let scope = plx_ui::screen::ClipScope::open_in(p, Rect::new(0.0, TOP - 6.0, 1920.0, 1080.0 - TOP + 6.0));
         for l in self.lines.iter().skip(first) {
             let y = TOP + l.y - self.scroll;
             if y > TOP + view {
@@ -418,6 +480,7 @@ impl Screen<RdHost> for ReaderScreen {
             };
             ui::text_raw(p, &l.text, x, y + (lh - l.size as f32 * 1.25) / 2.0, l.size, ink, ui::ALIGN_LEFT, l.bold);
         }
+        drop(scope);
         match self.over {
             Over::Links(i) => self.draw_links(f, &a, i),
             Over::Qr => {
@@ -427,6 +490,7 @@ impl Screen<RdHost> for ReaderScreen {
                 self.draw_qr(p);
                 common::key_hints(p, m, cx, 1080.0, QR_HINTS);
             }
+            Over::None if self.post.is_some() => common::key_hints(p, m, cx, 1080.0, &common::with_hint(HINTS, COMMENTS_HINT)),
             Over::None => common::key_hints(p, m, cx, 1080.0, HINTS),
         }
         common::toast(p, m, cx);

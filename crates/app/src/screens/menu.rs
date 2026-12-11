@@ -27,6 +27,8 @@ enum Act {
     Hide(String),
     Viewer(String),
     Link(String),
+    /// A web link from a post (reader mode's Right goes to its comments).
+    Read(String, String),
     Push(RdArg),
     Favorite(String),
     FilterSub(String),
@@ -128,7 +130,7 @@ impl MenuScreen {
                     rows.push((Row::new("Open comments").icon(Icon::Chat), Act::OpenPost(id.clone())));
                     if !matches!(it.media, Media::None) {
                         let (label, act) = match &it.media {
-                            Media::Link { url, .. } => ("Open the link", Act::Link(url.clone())),
+                            Media::Link { url, .. } => ("Open the link", Act::Read(url.clone(), id.clone())),
                             _ => ("Show full screen", Act::Viewer(id.clone())),
                         };
                         rows.push((Row::new(label).icon(Icon::Film), act));
@@ -238,7 +240,7 @@ impl MenuScreen {
                         Some(rd_core::listing::RedditLink::Custom { owner, name }) => Act::Push(RdArg::Feed(Feed::Custom { owner, name })),
                         Some(rd_core::listing::RedditLink::Post(id, c)) => Act::Push(RdArg::Post { id, comment: c }),
                         Some(rd_core::listing::RedditLink::Share(s)) => Act::Share(s),
-                        None => Act::Link(u.clone()),
+                        None => Act::Read(u.clone(), crate::store::split_thread_key(post).0.to_string()),
                     };
                     rows.push((Row::new(label).icon(Icon::Leave).raw(), act));
                 }
@@ -352,7 +354,11 @@ impl MenuScreen {
             }
             Act::Link(url) => {
                 close(fx);
-                fx.push(Fx::Nav(NavOp::Push(RdArg::Link(url))));
+                fx.push(Fx::Nav(NavOp::Push(RdArg::Link { url, post: None })));
+            }
+            Act::Read(url, post) => {
+                close(fx);
+                fx.push(Fx::Nav(NavOp::Push(RdArg::Link { url, post: Some(post) })));
             }
             Act::Push(arg) => {
                 close(fx);

@@ -101,8 +101,9 @@ pub enum RdArg {
     Post { id: String, comment: Option<String> },
     /// Full-screen pictures (a gallery from item `index`), video posters, links.
     Viewer { id: String, index: usize },
-    /// A link opened on the TV: a QR code to open it on a phone.
-    Link(String),
+    /// A link opened on the TV: an article in reader mode, else a QR code to open it on a phone.
+    /// `post`: the post it came from (Right in reader mode goes to its comments).
+    Link { url: String, post: Option<String> },
     Settings,
     SettingsPage(usize),
     /// Filters, favourites: lists the user edits.
@@ -147,7 +148,7 @@ impl ScreenArg for RdArg {
             RdArg::Feed(_) => 4,
             RdArg::Post { .. } => 5,
             RdArg::Viewer { .. } => 6,
-            RdArg::Link(_) => 7,
+            RdArg::Link { .. } => 7,
             RdArg::Settings => 8,
             RdArg::SettingsPage(_) => 9,
             RdArg::Lists => 10,
@@ -243,8 +244,9 @@ pub enum RdFx {
     VisitSub(String),
     /// A post's page was left here (thread key): the next visit opens where it was.
     KeepPlace(String, crate::store::ThreadPlace),
-    /// Fetch a web link's article for reader mode (again, if it failed before).
-    LoadArticle(String),
+    /// Fetch a web link's article for reader mode (again, if it failed before; `true`: even if it
+    /// is there, a fresh copy).
+    LoadArticle(String, bool),
     /// How far a link was read in reader mode (scroll in px).
     KeepReadAt(String, f32),
     /// A typed text arrived for `Typing`.
@@ -353,8 +355,8 @@ impl Mounter<RdHost> for Mount {
             RdArg::Feed(f) => Box::new(feed::FeedScreen::new(entry, f.clone(), cx)),
             RdArg::Post { id, comment } => Box::new(post::PostScreen::new(entry, id.clone(), comment.clone())),
             RdArg::Viewer { id, index } => Box::new(viewer::ViewerScreen::new(entry, id.clone(), *index)),
-            RdArg::Link(url) if rd_core::article::readable(url) => Box::new(reader::ReaderScreen::new(entry, url.clone())),
-            RdArg::Link(url) => Box::new(viewer::LinkScreen::new(entry, url.clone())),
+            RdArg::Link { url, post } if rd_core::article::readable(url) => Box::new(reader::ReaderScreen::new(entry, url.clone(), post.clone())),
+            RdArg::Link { url, .. } => Box::new(viewer::LinkScreen::new(entry, url.clone())),
             RdArg::Settings => Box::new(settings::SettingsScreen::root(entry)),
             RdArg::SettingsPage(i) => Box::new(settings::SettingsScreen::page(entry, *i)),
             RdArg::Lists => Box::new(settings::ListsScreen::new(entry)),
@@ -2602,8 +2604,10 @@ impl Rig<RdHost> for AppRig {
                 }
             }
             RdFx::KeepPlace(key, place) => self.store.keep_place(key, place),
-            RdFx::LoadArticle(url) => {
-                if !matches!(self.store.reading(&url).map(|r| &r.state), Some(store::ArticleState::Loading | store::ArticleState::Ready(_))) {
+            RdFx::LoadArticle(url, fresh) => {
+                let state = self.store.reading(&url).map(|r| &r.state);
+                let busy = matches!(state, Some(store::ArticleState::Loading)) || (!fresh && matches!(state, Some(store::ArticleState::Ready(_))));
+                if !busy {
                     self.store.set_article(url.clone(), store::ArticleState::Loading);
                     self.spawn(from, "reader", move || {
                         let result = rd_core::article::load(&url, "", None).map_err(|e| e.to_string());
@@ -2649,7 +2653,7 @@ impl Rig<RdHost> for AppRig {
                         RedditLink::User(u) => RdArg::Profile(u),
                         RedditLink::Custom { owner, name } => RdArg::Feed(Feed::Custom { owner, name }),
                         RedditLink::Post(id, c) => RdArg::Post { id, comment: c },
-                        RedditLink::Share(_) => RdArg::Link(url.clone()),
+                        RedditLink::Share(_) => RdArg::Link { url: url.clone(), post: None },
                     }))
                 });
             }

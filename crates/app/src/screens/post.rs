@@ -693,7 +693,7 @@ pub fn open_media(it: &PostItem, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHos
             if let Some(link) = rd_core::listing::parse_reddit_link(url) {
                 open_reddit_link(link, fx);
             } else {
-                fx.push(Fx::Nav(NavOp::Push(RdArg::Link(url.clone()))));
+                fx.push(Fx::Nav(NavOp::Push(RdArg::Link { url: url.clone(), post: Some(id.clone()) })));
             }
         }
         Media::None => {}
