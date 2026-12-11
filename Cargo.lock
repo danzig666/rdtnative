@@ -1665,7 +1665,7 @@ dependencies = [
 
 [[package]]
 name = "rd-core"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "dom_query",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "rd-phone"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "getrandom 0.2.17",
  "qrcode",
@@ -1688,7 +1688,7 @@ dependencies = [
 
 [[package]]
 name = "rd-spike"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "rd-core",
@@ -1698,7 +1698,7 @@ dependencies = [
 
 [[package]]
 name = "rdtnative-app"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "anyhow",
  "cc",
@@ -2666,7 +2666,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "addr2line",
  "anyhow",
