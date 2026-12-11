@@ -11,6 +11,9 @@
 ## Local changes
 - `ui/src/lib.rs`: `card_row` made `pub` (apps need `RowStyle` / `TileLabel` for their card sources).
 - `platform/src/tv/toast.rs`: `deliver_without_port` made `pub` (used by our `tv::Port`).
+- `gfx/src/text.rs`: extra faces 9.. are rdtnative's reading families (`READING`, regular and bold
+  files in the app dir; the face field widened to 6 bits), with `reading_style` and `fit_style`
+  (falls back to the app font for a string with characters a family lacks).
 
 ### Windows desktop simulator (all `cfg(windows)`-gated; the TV build compiles exactly what it did)
 The ytnative simulator (`cargo xtask sim`, `crates/app/src/sim/`) builds these crates for

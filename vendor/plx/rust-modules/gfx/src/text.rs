@@ -375,7 +375,47 @@ static FONTS_B: [AtomicPtr<TtfFont>; FONT_SLOTS] =
 
 /// ytnative local change: extra faces (subtitle fonts), chosen by `bold >> 4` (1..=EXTRA_FACES);
 /// the low bit stays "bold". Every cache keys on the whole `bold` int, so faces never mix.
-pub const EXTRA_FACES: usize = 8;
+/// rdtnative local change: faces 9.. are the reading families ([`READING`]), regular then bold.
+pub const EXTRA_FACES: usize = 8 + 2 * READING.len();
+
+/// rdtnative reading families (post and comment text, reader mode): name, regular, bold file.
+pub const READING: &[(&str, &str, &str)] = &[
+    ("Atkinson Hyperlegible", "AtkinsonHyperlegible-Regular.ttf", "AtkinsonHyperlegible-Bold.ttf"),
+    ("Lato", "Lato-Regular.ttf", "Lato-Bold.ttf"),
+    ("PT Sans", "PT_Sans-Web-Regular.ttf", "PT_Sans-Web-Bold.ttf"),
+    ("Barlow", "Barlow-Regular.ttf", "Barlow-Bold.ttf"),
+    ("Alegreya Sans", "AlegreyaSans-Regular.ttf", "AlegreyaSans-Bold.ttf"),
+    ("PT Serif", "PT_Serif-Web-Regular.ttf", "PT_Serif-Web-Bold.ttf"),
+    ("Crimson Text", "CrimsonText-Regular.ttf", "CrimsonText-Bold.ttf"),
+    ("Zilla Slab", "ZillaSlab-Regular.ttf", "ZillaSlab-Bold.ttf"),
+    ("IBM Plex Mono", "IBMPlexMono-Regular.ttf", "IBMPlexMono-Bold.ttf"),
+    ("Space Mono", "SpaceMono-Regular.ttf", "SpaceMono-Bold.ttf"),
+];
+
+/// The style int of reading family `fam` (0-based in [`READING`]).
+pub fn reading_style(fam: usize, bold: bool) -> c_int {
+    let face = 9 + 2 * fam.min(READING.len() - 1) + bold as usize;
+    ((face as c_int) << 4) | bold as c_int
+}
+
+static READING_COV: [std::sync::OnceLock<Option<plx_base::fontcov::Coverage>>; 2 * READING.len()] =
+    [const { std::sync::OnceLock::new() }; 2 * READING.len()];
+
+/// `style` for drawing `s`: a reading family lacks most scripts, so a string with a character it
+/// does not have (and the app font does) is drawn in the app font instead.
+pub fn fit_style(style: c_int, s: &str) -> c_int {
+    let face = ((style >> 4) & 0x3f) as usize;
+    if face < 9 || face > EXTRA_FACES || s.is_ascii() {
+        return style;
+    }
+    let cov = READING_COV[face - 9].get_or_init(|| plx_base::fontcov::of_file(&plx_base::paths::in_app_dir(extra_face_file(face))).ok());
+    let missing = s.chars().any(|c| !c.is_ascii() && !cov.as_ref().is_some_and(|v| v.contains(c as u32)) && link_covers(Link::Base, c as u32));
+    if missing {
+        style & 1
+    } else {
+        style
+    }
+}
 static FONTS_X: [[AtomicPtr<TtfFont>; FONT_SLOTS]; EXTRA_FACES] =
     [const { [const { AtomicPtr::new(std::ptr::null_mut()) }; FONT_SLOTS] }; EXTRA_FACES];
 
@@ -389,7 +429,11 @@ fn extra_face_file(n: usize) -> &'static str {
         5 => "subfont-sans-regular.ttf",
         6 => "subfont-serif-regular.ttf",
         7 => "subfont-mono-regular.ttf",
-        _ => "subfont-roboto-regular.ttf",
+        8 => "subfont-roboto-regular.ttf",
+        n => {
+            let (_, regular, bold) = READING[((n - 9) / 2).min(READING.len() - 1)];
+            if (n - 9) % 2 == 0 { regular } else { bold }
+        }
     }
 }
 static mut TEXT_OK: c_int = 0;
@@ -921,7 +965,7 @@ fn log_font_fallback_once() {
 }
 
 unsafe fn font_at(sz: c_int, bold: c_int) -> *mut TtfFont {
-    let face = ((bold >> 4) & 0xf) as usize;
+    let face = ((bold >> 4) & 0x3f) as usize;
     if (1..=EXTRA_FACES).contains(&face) {
         let szi = sz.clamp(8, FONT_SLOTS as c_int - 1) as usize;
         let slot = &FONTS_X[face - 1][szi];

@@ -320,7 +320,15 @@ pub fn fit_prefix(m: &dyn plx_machine::machine::Measure, s: &str, w: f32, size: 
 /// `s` word-wrapped into at most `max` lines of `w` px. The last line is the whole rest (draw it
 /// with [`text_cut`], which fades it out where it is cut); a word wider than a line is broken.
 pub fn wrap_lines(m: &dyn plx_machine::machine::Measure, s: &str, w: f32, size: i32, bold: bool, max: usize) -> Vec<String> {
-    let width = |t: &str| text_width(m, t, size, bold);
+    wrap_with(s, w, max, |t| text_width(m, t, size, bold))
+}
+
+/// [`wrap_lines`] in face `code` (a reading font).
+pub fn wrap_code(s: &str, w: f32, size: i32, code: i32, max: usize) -> Vec<String> {
+    wrap_with(s, w, max, |t| width_code(t, size, code))
+}
+
+fn wrap_with(s: &str, w: f32, max: usize, width: impl Fn(&str) -> f32) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut rest = s.trim();
     while !rest.is_empty() && lines.len() < max {
@@ -340,7 +348,9 @@ pub fn wrap_lines(m: &dyn plx_machine::machine::Measure, s: &str, w: f32, size: 
         }
         if line.trim().is_empty() || width(line.trim_end()) > w {
             // One word wider than the line: as much of it as fits, then the rest on the next.
-            let n = fit_prefix(m, rest, w, size, bold);
+            let ends: Vec<usize> = rest.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+            let fits = ends.partition_point(|e| width(&rest[..*e]) <= w);
+            let n = if fits == 0 { 0 } else { ends[fits - 1] };
             if n == 0 {
                 lines.push(rest.to_string());
                 break;

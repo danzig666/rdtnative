@@ -52,6 +52,13 @@ pub const OPTS: &[Opt] = &[
         default: "100",
     },
     Opt {
+        key: "reader_font",
+        label: "Reader mode font",
+        help: "The typeface of articles opened in reader mode. Green picks it while reading, trying each on the page.",
+        values: READER_FONTS,
+        default: "app",
+    },
+    Opt {
         key: "font",
         label: "Font",
         help: "The typeface of the whole app.",
@@ -263,7 +270,7 @@ pub fn pages() -> [Page; 5] {
         Page {
             title: "Display",
             icon: K::Film,
-            keys: &["language", "text_scale", "content_scale", "reader_scale", "font", "theme", "accent", "layout", "columns", "title_lines", "preview_text", "show_thumbs", "image_quality", "clock"],
+            keys: &["language", "text_scale", "content_scale", "reader_scale", "reader_font", "font", "theme", "accent", "layout", "columns", "title_lines", "preview_text", "show_thumbs", "image_quality", "clock"],
         },
         Page {
             title: "Content",
@@ -519,3 +526,18 @@ mod tests {
         assert!(ReadPosts::from_text(&r.to_text()).contains("a"));
     }
 }
+
+/// The reader mode fonts: the app's own, then plx's reading families in their order.
+pub const READER_FONTS: &[(&str, &str)] = &[
+    ("app", "The app's font"),
+    ("atkinson", "Atkinson Hyperlegible"),
+    ("lato", "Lato"),
+    ("ptsans", "PT Sans"),
+    ("barlow", "Barlow"),
+    ("alegreya", "Alegreya Sans"),
+    ("ptserif", "PT Serif"),
+    ("crimson", "Crimson Text"),
+    ("zilla", "Zilla Slab"),
+    ("plexmono", "IBM Plex Mono"),
+    ("spacemono", "Space Mono"),
+];

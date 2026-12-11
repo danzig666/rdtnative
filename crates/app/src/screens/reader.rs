@@ -33,7 +33,8 @@ struct Line {
     text: String,
     y: f32,
     size: i32,
-    bold: bool,
+    /// Its face (the reading font, bold or not).
+    code: i32,
 }
 
 /// What covers the article.
@@ -44,13 +45,15 @@ enum Over {
     Links(usize),
     /// The page's QR code (OK opens it in the browser).
     Qr,
+    /// The font picker, this font tried on the page.
+    Fonts(usize),
 }
 
 pub struct ReaderScreen {
     entry: EntryId,
     url: String,
-    /// The article the lines were laid out from, and at which text size.
-    laid: Option<(Arc<Article>, i32)>,
+    /// The article the lines were laid out from, at which text size and in which font.
+    laid: Option<(Arc<Article>, i32, usize)>,
     lines: Vec<Line>,
     height: f32,
     scroll: f32,
@@ -67,6 +70,8 @@ pub struct ReaderScreen {
     over_post: bool,
     /// The reader's text size (percent; Settings › Display, or Yellow and Blue here).
     scale: i64,
+    /// The reader font ([`crate::prefs::READER_FONTS`]; Settings › Display, or Green here).
+    face: usize,
     /// BACK went down to close what covers the article: its up edge is ours too.
     back_taken: bool,
     state: State,
@@ -87,6 +92,7 @@ impl ReaderScreen {
             qr: None,
             back_taken: false,
             scale: 100,
+            face: 0,
             target: 0.0,
             last_ms: 0,
             post,
@@ -162,10 +168,11 @@ impl ReaderScreen {
         fx.push(Fx::Nav(op));
     }
 
-    fn layout(&mut self, m: &dyn plx_machine::machine::Measure, a: &Arc<Article>) {
+    fn layout(&mut self, a: &Arc<Article>) {
         let base = self.body_size();
         let (title, heading, code) = (self.rs(44), self.rs(35), self.rs(25));
-        if self.laid.as_ref().is_some_and(|(l, s)| Arc::ptr_eq(l, a) && *s == base) {
+        let face = self.face;
+        if self.laid.as_ref().is_some_and(|(l, s, f)| Arc::ptr_eq(l, a) && *s == base && *f == face) {
             return;
         }
         // Keep the place when the text size changes: the same share of the article.
@@ -175,16 +182,17 @@ impl ReaderScreen {
         let gap = (base as f32 * 0.6).round();
         let mut push = |kind: Kind, text: &str, size: i32, bold: bool, w: f32, y: &mut f32| {
             let lh = Self::line_h(size);
+            let code = face_code(face, kind, bold, text);
             if kind == Kind::Code {
                 for raw in text.lines() {
-                    for l in ui::wrap_lines(m, raw, w, size, false, usize::MAX).into_iter().chain(raw.trim().is_empty().then(String::new)) {
-                        self.lines.push(Line { kind, text: l, y: *y, size, bold });
+                    for l in ui::wrap_code(raw, w, size, code, usize::MAX).into_iter().chain(raw.trim().is_empty().then(String::new)) {
+                        self.lines.push(Line { kind, text: l, y: *y, size, code });
                         *y += lh;
                     }
                 }
             } else {
-                for l in ui::wrap_lines(m, text, w, size, bold, usize::MAX) {
-                    self.lines.push(Line { kind, text: l, y: *y, size, bold });
+                for l in ui::wrap_code(text, w, size, code, usize::MAX) {
+                    self.lines.push(Line { kind, text: l, y: *y, size, code });
                     *y += lh;
                 }
             }
@@ -209,7 +217,7 @@ impl ReaderScreen {
             y += if next_bullet { gap * 0.3 } else { gap };
         }
         self.height = y;
-        self.laid = Some((a.clone(), base));
+        self.laid = Some((a.clone(), base, face));
         self.put(share * self.height);
     }
 
@@ -230,6 +238,13 @@ impl ReaderScreen {
                 }
             }
             Over::Qr => fx.push(Fx::App(RdFx::OpenBrowser(self.url.clone()))),
+            Over::Fonts(i) => {
+                self.over = Over::None;
+                if let Some((v, name)) = crate::prefs::READER_FONTS.get(i) {
+                    fx.push(Fx::App(RdFx::SetPref("reader_font", v.to_string())));
+                    fx.push(Fx::App(RdFx::Toast(format!("{} {}", tr("Font:"), tr(name)))));
+                }
+            }
             Over::None if self.failed(cx) => fx.push(Fx::App(RdFx::OpenBrowser(self.url.clone()))),
             Over::None => self.over = Over::Qr,
         }
@@ -238,6 +253,17 @@ impl ReaderScreen {
     fn key(&mut self, key: Key, sym: u32, wcode: u32, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
         let lh = Self::line_h(self.body_size());
         let n_links = self.article(cx).map_or(0, |a| a.links.len());
+        if let Over::Fonts(i) = self.over {
+            let n = crate::prefs::READER_FONTS.len();
+            match key {
+                Key::Up => self.over = Over::Fonts(i.saturating_sub(1)),
+                Key::Down => self.over = Over::Fonts((i + 1).min(n - 1)),
+                Key::Left | Key::Right => self.over = Over::None,
+                Key::Ok => self.ok(cx, fx),
+                _ => {}
+            }
+            return;
+        }
         if let Over::Links(i) = self.over {
             match key {
                 Key::Up => self.over = Over::Links(i.saturating_sub(1)),
@@ -300,7 +326,13 @@ impl Machine<RdHost> for ReaderScreen {
                     fx.invalidate(Provenance::Input);
                     return Handled::Yes;
                 }
-                Color::Green => return Handled::Yes,
+                Color::Green => {
+                    if self.article(cx).is_some() {
+                        self.over = if matches!(self.over, Over::Fonts(_)) { Over::None } else { Over::Fonts(self.face) };
+                        fx.invalidate(Provenance::Input);
+                    }
+                    return Handled::Yes;
+                }
             };
             let sizes = crate::prefs::opt("reader_scale").map_or(&[][..], |o| o.values);
             let now = cx.views.store.prefs.get("reader_scale");
@@ -388,10 +420,11 @@ impl Focusable<RdHost> for ReaderScreen {
     }
 }
 
-const HINTS: &[Hint] = &[(Some(Color::Red), "Reload"), (Some(Color::Yellow), "A\u{2212}"), (Some(Color::Blue), "A+"), (None, "\u{2191}\u{2193} scroll"), (None, "CH\u{25B2}\u{25BC} page"), (None, "\u{2190} links"), (None, "OK QR code \u{b7} browser"), (None, "BACK returns")];
+const HINTS: &[Hint] = &[(Some(Color::Red), "Reload"), (Some(Color::Green), "Font"), (Some(Color::Yellow), "A\u{2212}"), (Some(Color::Blue), "A+"), (None, "\u{2191}\u{2193} scroll"), (None, "CH\u{25B2}\u{25BC} page"), (None, "\u{2190} links"), (None, "OK QR code \u{b7} browser"), (None, "BACK returns")];
 const COMMENTS_HINT: Hint = (None, "\u{2192} comments");
 const FAILED_HINTS: &[Hint] = &[(Some(Color::Red), "Try again"), (None, "OK opens it in the TV's browser"), (None, "BACK returns")];
 const LINK_HINTS: &[Hint] = &[(None, "OK reads it"), (None, "\u{2191}\u{2193} choose"), (None, "BACK returns")];
+const FONT_HINTS: &[Hint] = &[(None, "\u{2191}\u{2193} try a font"), (None, "OK keeps it"), (None, "BACK cancels")];
 const QR_HINTS: &[Hint] = &[(None, "OK opens it in the TV's browser"), (None, "BACK returns")];
 
 impl Screen<RdHost> for ReaderScreen {
@@ -420,6 +453,13 @@ impl Screen<RdHost> for ReaderScreen {
         let m = f.measure;
         let host = rd_core::media::host(&self.url);
         self.scale = cx.views.store.prefs.num("reader_scale").clamp(50, 250);
+        self.face = match self.over {
+            Over::Fonts(i) => i,
+            _ => {
+                let v = cx.views.store.prefs.get("reader_font");
+                crate::prefs::READER_FONTS.iter().position(|(k, _)| *k == v).unwrap_or(0)
+            }
+        };
         let Some(a) = self.article(cx) else {
             ui::text_raw(p, &host, 960.0, 120.0, ui::sz(40), ui::WHITE, ui::ALIGN_CENTER, true);
             if self.failed(cx) {
@@ -440,7 +480,7 @@ impl Screen<RdHost> for ReaderScreen {
             common::toast(p, m, cx);
             return;
         };
-        self.layout(m, &a);
+        self.layout(&a);
         // Where it was left last time (the page may be drawn before it is mounted).
         if let Some(s) = self.restore.take() {
             self.put(s);
@@ -478,11 +518,12 @@ impl Screen<RdHost> for ReaderScreen {
                 Kind::Bullet if !l.text.starts_with('\u{2022}') => (X0 + 30.0, ui::WHITE),
                 _ => (X0, ui::WHITE),
             };
-            ui::text_raw(p, &l.text, x, y + (lh - l.size as f32 * 1.25) / 2.0, l.size, ink, ui::ALIGN_LEFT, l.bold);
+            ui::text_code(p, &l.text, x, y + (lh - l.size as f32 * 1.25) / 2.0, l.size, ink, ui::ALIGN_LEFT, l.code);
         }
         drop(scope);
         match self.over {
             Over::Links(i) => self.draw_links(f, &a, i),
+            Over::Fonts(i) => self.draw_fonts(f, i),
             Over::Qr => {
                 cover(p);
                 ui::text_raw(p, &host, 960.0, 120.0, ui::sz(40), ui::WHITE, ui::ALIGN_CENTER, true);
@@ -497,6 +538,18 @@ impl Screen<RdHost> for ReaderScreen {
     }
     fn render(&self) -> RenderStrategy {
         RenderStrategy::Page
+    }
+}
+
+/// The face of article text of `kind` in reader font `face` (0: the app's own font). A paragraph
+/// with a character the reading font lacks stays in the app's font.
+fn face_code(face: usize, kind: Kind, bold: bool, text: &str) -> i32 {
+    if kind == Kind::Code {
+        ui::mono_code(false)
+    } else if face == 0 {
+        ui::font_code(bold)
+    } else {
+        plx_gfx::text::fit_style(plx_gfx::text::reading_style(face - 1, bold), text)
     }
 }
 
@@ -534,5 +587,33 @@ impl ReaderScreen {
             ui::text_cut(p, m, url, X0, y + 12.0 + ui::sz(30) as f32 * 1.4, W, ui::sz(22), ui::FAINT, ui::ALIGN_LEFT, false);
         }
         common::key_hints(p, m, f.cx, 1080.0, LINK_HINTS);
+    }
+
+    /// The font picker: a panel on the right, each font's name in that font; the page behind
+    /// shows the one chosen.
+    fn draw_fonts(&self, f: &mut DrawFrame<'_, '_, RdHost>, sel: usize) {
+        let p = f.painter;
+        let m = f.measure;
+        let fonts = crate::prefs::READER_FONTS;
+        let row = 72.0;
+        let panel = Rect::new(1260.0, 110.0, 620.0, 40.0 + row * fonts.len() as f32 + 70.0);
+        let bg = ui::bg_rgb();
+        let c = [bg.0 * 0.8, bg.1 * 0.8, bg.2 * 0.8, 1.0];
+        p.rect(panel, 20.0, c, c, 0.0);
+        p.rring(panel, 20.0, 2.0, ui::surface(0.2));
+        ui::text(p, "Reader mode font", panel.x + 36.0, panel.y + 28.0, ui::sz(28), ui::WHITE, ui::ALIGN_LEFT, true);
+        for (i, (_, name)) in fonts.iter().enumerate() {
+            let y = panel.y + 90.0 + i as f32 * row;
+            let r = Rect::new(panel.x + 16.0, y, panel.w - 32.0, row - 8.0);
+            if i == sel {
+                ui::fill(p, r, 12.0, ui::surface(0.12));
+                p.rring(r, 12.0, 3.0, ui::accent());
+            }
+            let name = tr(name);
+            let code = face_code(i, Kind::Body, false, &name);
+            let ink = if i == sel { ui::WHITE } else { ui::DIM };
+            ui::text_code(p, &name, r.x + 22.0, y + (row - 8.0 - ui::sz(30) as f32 * 1.25) / 2.0, ui::sz(30), ink, ui::ALIGN_LEFT, code);
+        }
+        common::key_hints(p, m, f.cx, 1080.0, FONT_HINTS);
     }
 }
