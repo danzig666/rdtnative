@@ -429,7 +429,6 @@ pub fn title_h(lines: usize, size: i32) -> f32 {
 /// Draws `laid` with its top-left at (x, y), skipping what lies outside `clip`'s rows.
 pub fn draw(p: Painter, laid: &Laid, x: f32, y: f32, clip: Rect, body: [f32; 4], reveal_spoilers: bool) {
     let accent = ui::accent();
-    let body = ui::content_ink(body);
     let dim = [body[0], body[1], body[2], body[3] * 0.72];
     let code_ink = [0.86, 0.9, 1.0, body[3]];
     let lift = ui::surface(0.12);

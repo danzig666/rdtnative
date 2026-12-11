@@ -62,15 +62,15 @@ pub fn set_content_scale(pct: u16) {
 /// The reading font of post bodies and comments: 0 is the app's font, `i` is
 /// [`plx_gfx::text::READING`]`[i - 1]` (as [`crate::prefs::READER_FONTS`] lists them).
 static CONTENT_FONT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-/// How bright post and comment text is, in percent of its full white.
-static CONTENT_INK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+/// How bright white text and icons are, in percent of full white.
+static TEXT_INK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
 
 pub fn set_content_font(name: &str) {
     let i = crate::prefs::READER_FONTS.iter().position(|(k, _)| *k == name).unwrap_or(0);
     CONTENT_FONT.store(i as u8, std::sync::atomic::Ordering::Relaxed);
 }
-pub fn set_content_ink(pct: u8) {
-    CONTENT_INK.store(pct.clamp(40, 100), std::sync::atomic::Ordering::Relaxed);
+pub fn set_text_ink(pct: u8) {
+    TEXT_INK.store(pct.clamp(40, 100), std::sync::atomic::Ordering::Relaxed);
 }
 /// The face of post and comment text.
 pub fn content_code(bold: bool) -> i32 {
@@ -79,9 +79,14 @@ pub fn content_code(bold: bool) -> i32 {
         i => plx_gfx::text::reading_style(i - 1, bold),
     }
 }
-/// Post and comment text colour `col` at the chosen brightness.
-pub fn content_ink(col: [f32; 4]) -> [f32; 4] {
-    let k = CONTENT_INK.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+/// Text or icon colour `col` at the chosen brightness (Settings › Display › Text brightness):
+/// white and grey ink is toned down, coloured ink (the accent, links, flair) stays as it is.
+pub(crate) fn inked(col: [f32; 4]) -> [f32; 4] {
+    let k = TEXT_INK.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+    let (hi, lo) = (col[0].max(col[1]).max(col[2]), col[0].min(col[1]).min(col[2]));
+    if k >= 1.0 || hi < 0.5 || hi - lo > 0.12 {
+        return col;
+    }
     [col[0] * k, col[1] * k, col[2] * k, col[3]]
 }
 /// Everything the layout of post and comment text depends on besides sizes: both fonts.
@@ -136,7 +141,7 @@ pub fn width_code(s: &str, size: i32, code: i32) -> f32 {
 /// Draws `s` in face `code` (raw: no translation).
 #[allow(clippy::too_many_arguments)]
 pub fn text_code(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], align: i32, code: i32) -> f32 {
-    let col = dimmed(col);
+    let col = dimmed(inked(col));
     let Ok(c) = CString::new(s.replace('\0', "")) else { return 0.0 };
     p.text(c.as_ptr(), x, y, size, col, align, code)
 }
@@ -265,7 +270,7 @@ pub(crate) fn dimmed(col: [f32; 4]) -> [f32; 4] {
 
 /// Draws `s` with its top-left (or anchor edge per `align`) at x,y. Returns the text width.
 pub fn text(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], align: i32, bold: bool) -> f32 {
-    let col = dimmed(col);
+    let col = dimmed(inked(col));
     let s = crate::i18n::tr(s);
     let Ok(c) = CString::new(s.replace('\0', "")) else { return 0.0 };
     p.text(c.as_ptr(), x, y, size, col, align, font_code(bold))
@@ -275,7 +280,7 @@ pub fn text(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], align
 /// comments, captions, queries), which must be shown as it came even when it happens to equal one
 /// of the interface's strings.
 pub fn text_raw(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], align: i32, bold: bool) -> f32 {
-    let col = dimmed(col);
+    let col = dimmed(inked(col));
     let Ok(c) = CString::new(s.replace('\0', "")) else { return 0.0 };
     p.text(c.as_ptr(), x, y, size, col, align, font_code(bold))
 }
@@ -288,7 +293,7 @@ pub const CUT_FADE: f32 = 44.0;
 /// from the string's left edge, the glyphs fading in over `lead` and out over `trail`.
 #[allow(clippy::too_many_arguments)]
 pub fn text_fade_raw(p: Painter, s: &str, x: f32, y: f32, size: i32, col: [f32; 4], bold: bool, lead: Option<(f32, f32)>, trail: Option<(f32, f32)>) -> f32 {
-    let col = dimmed(col);
+    let col = dimmed(inked(col));
     let Ok(c) = CString::new(s.replace('\0', "")) else { return 0.0 };
     p.text_fade_edges(c.as_ptr(), x, y, size, col, font_code(bold), lead, trail)
 }
@@ -841,7 +846,7 @@ pub mod icon {
 
     /// Draws icon `k` in the square `r`, `filled` for an active state.
     pub fn draw(p: Painter, k: Kind, r: Rect, tint: [f32; 4], filled: bool) {
-        let tint = super::dimmed(tint);
+        let tint = super::dimmed(super::inked(tint));
         if k == Kind::Cc {
             plx_ui::icons::draw(p, plx_ui::icons::Icon::Cc, r, tint);
             return;
