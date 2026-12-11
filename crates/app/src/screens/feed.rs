@@ -421,7 +421,7 @@ impl FeedScreen {
         let gen = st.feed(&self.key).map_or(0, |f| f.gen);
         let prefs_sig = (ui::text_scale() * 100.0) as u64
             | ((ui::content_scale() * 100.0) as u64) << 12
-            | (ui::font_code(false) as u64) << 24
+            | ui::fonts_key() << 40
             | (st.prefs.num("title_lines") as u64) << 32
             | (st.prefs.on("preview_text") as u64) << 36
             | (st.prefs.on("show_thumbs") as u64) << 37

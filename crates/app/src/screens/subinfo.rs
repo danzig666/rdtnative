@@ -72,7 +72,7 @@ fn header_h() -> f32 {
 }
 
 fn prefs_sig() -> u64 {
-    (ui::text_scale() * 100.0) as u64 | ((ui::content_scale() * 100.0) as u64) << 12 | (ui::font_code(false) as u64) << 24
+    (ui::text_scale() * 100.0) as u64 | ((ui::content_scale() * 100.0) as u64) << 12 | ui::fonts_key() << 24
 }
 
 /// A rule's tag: what it applies to, when it is not everything.

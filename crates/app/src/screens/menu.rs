@@ -85,7 +85,7 @@ pub struct MenuScreen {
 
 /// Options whose effect shows on the Settings page behind the menu (its sample, its colours):
 /// their menu stays open, beside the sample, while values are tried.
-const LIVE: &[&str] = &["text_scale", "content_scale", "font", "theme", "accent"];
+const LIVE: &[&str] = &["text_scale", "content_scale", "content_ink", "content_font", "font", "theme", "accent"];
 
 /// A menu the app opened by itself (not the user's OK) ignores OK this long: a press meant for
 /// the page under it must not pick a row.

@@ -78,7 +78,7 @@ fn thumb() -> (f32, f32) {
 }
 
 fn prefs_sig() -> u64 {
-    (ui::text_scale() * 100.0) as u64 | ((ui::content_scale() * 100.0) as u64) << 12 | (ui::font_code(false) as u64) << 24 | (common::hint_band() as u64) << 32
+    (ui::text_scale() * 100.0) as u64 | ((ui::content_scale() * 100.0) as u64) << 12 | ui::fonts_key() << 24 | (common::hint_band() as u64) << 44
 }
 
 /// "1 point", "12 points", "1.2k points".

@@ -59,6 +59,35 @@ pub fn set_text_scale(pct: u16) {
 pub fn set_content_scale(pct: u16) {
     CONTENT_SCALE.store(pct.clamp(60, 200), std::sync::atomic::Ordering::Relaxed);
 }
+/// The reading font of post bodies and comments: 0 is the app's font, `i` is
+/// [`plx_gfx::text::READING`]`[i - 1]` (as [`crate::prefs::READER_FONTS`] lists them).
+static CONTENT_FONT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// How bright post and comment text is, in percent of its full white.
+static CONTENT_INK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(100);
+
+pub fn set_content_font(name: &str) {
+    let i = crate::prefs::READER_FONTS.iter().position(|(k, _)| *k == name).unwrap_or(0);
+    CONTENT_FONT.store(i as u8, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn set_content_ink(pct: u8) {
+    CONTENT_INK.store(pct.clamp(40, 100), std::sync::atomic::Ordering::Relaxed);
+}
+/// The face of post and comment text.
+pub fn content_code(bold: bool) -> i32 {
+    match CONTENT_FONT.load(std::sync::atomic::Ordering::Relaxed) as usize {
+        0 => font_code(bold),
+        i => plx_gfx::text::reading_style(i - 1, bold),
+    }
+}
+/// Post and comment text colour `col` at the chosen brightness.
+pub fn content_ink(col: [f32; 4]) -> [f32; 4] {
+    let k = CONTENT_INK.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0;
+    [col[0] * k, col[1] * k, col[2] * k, col[3]]
+}
+/// Everything the layout of post and comment text depends on besides sizes: both fonts.
+pub fn fonts_key() -> u64 {
+    font_code(false) as u64 | (CONTENT_FONT.load(std::sync::atomic::Ordering::Relaxed) as u64) << 9
+}
 pub fn set_font(name: &str) {
     let i = FONT_NAMES.iter().position(|f| *f == name).unwrap_or(0);
     FONT.store(i as u8, std::sync::atomic::Ordering::Relaxed);

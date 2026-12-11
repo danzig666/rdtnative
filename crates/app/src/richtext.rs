@@ -73,7 +73,7 @@ fn code_of(style: u8, heading: bool) -> i32 {
     if style & CODE != 0 {
         ui::mono_code(style & BOLD != 0)
     } else {
-        ui::font_code(style & BOLD != 0 || heading)
+        ui::content_code(style & BOLD != 0 || heading)
     }
 }
 
@@ -85,7 +85,8 @@ impl Ctx {
             let style = sp.style;
             let sz = if style & SUP != 0 { ((size as f32) * 0.72) as i32 } else if style & CODE != 0 { ((size as f32) * 0.9) as i32 } else { size };
             let sz = sz.clamp(10, 79);
-            let code = code_of(style, heading);
+            // A reading font lacks most scripts: such a run stays in the app's font.
+            let code = plx_gfx::text::fit_style(code_of(style, heading), &sp.text);
             let link = sp.link.as_ref();
             if let Some(l) = link {
                 if !self.out.links.iter().any(|(u, _)| u == l) {
@@ -228,7 +229,7 @@ impl Ctx {
                     self.out.items.push(Item::Fill { r: Rect::new(x0 + 2.0, top, 5.0, (y - top - 4.0).max(8.0)), kind: FillKind::QuoteBar });
                 }
                 Block::List { ordered, start, items } => {
-                    let marker_w = if *ordered { ui::width_code("00.", size, ui::font_code(false)) + size as f32 * 0.5 } else { size as f32 * 1.3 };
+                    let marker_w = if *ordered { ui::width_code("00.", size, ui::content_code(false)) + size as f32 * 0.5 } else { size as f32 * 1.3 };
                     for (n, it) in items.iter().enumerate() {
                         if n > 0 {
                             y += gap * 0.4;
@@ -239,7 +240,7 @@ impl Ctx {
                             x: x0 + size as f32 * 0.2,
                             y,
                             size,
-                            code: ui::font_code(*ordered),
+                            code: ui::content_code(*ordered),
                             ink: Ink::Dim,
                             strike: false,
                             underline: false,
@@ -344,12 +345,12 @@ pub fn layout(blocks: &[Block], w: f32, size: i32) -> Laid {
 }
 
 thread_local! {
-    static CACHE: RefCell<HashMap<(String, u32, i32, i32), Rc<Laid>>> = RefCell::new(HashMap::new());
+    static CACHE: RefCell<HashMap<(String, u32, i32, u64), Rc<Laid>>> = RefCell::new(HashMap::new());
 }
 
 /// [`layout`] of markdown `md`, cached under `key` (a comment's or post's ID).
 pub fn cached(key: &str, md: &str, w: f32, size: i32) -> Rc<Laid> {
-    let k = (key.to_string(), w.round() as u32, size, ui::font_code(false));
+    let k = (key.to_string(), w.round() as u32, size, ui::fonts_key());
     if let Some(l) = CACHE.with(|c| c.borrow().get(&k).cloned()) {
         return l;
     }
@@ -428,6 +429,7 @@ pub fn title_h(lines: usize, size: i32) -> f32 {
 /// Draws `laid` with its top-left at (x, y), skipping what lies outside `clip`'s rows.
 pub fn draw(p: Painter, laid: &Laid, x: f32, y: f32, clip: Rect, body: [f32; 4], reveal_spoilers: bool) {
     let accent = ui::accent();
+    let body = ui::content_ink(body);
     let dim = [body[0], body[1], body[2], body[3] * 0.72];
     let code_ink = [0.86, 0.9, 1.0, body[3]];
     let lift = ui::surface(0.12);

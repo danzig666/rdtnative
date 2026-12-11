@@ -45,6 +45,20 @@ pub const OPTS: &[Opt] = &[
         default: "100",
     },
     Opt {
+        key: "content_ink",
+        label: "Post and comment brightness",
+        help: "How bright the text of posts and comments is. Softer grey is easier on the eyes on OLED TVs.",
+        values: &[("100", "White"), ("88", "Light grey"), ("80", "Grey"), ("70", "Dim grey"), ("60", "Dark grey")],
+        default: "80",
+    },
+    Opt {
+        key: "content_font",
+        label: "Post and comment font",
+        help: "The typeface of post text and comments. Menus, titles and buttons keep the app's font.",
+        values: READER_FONTS,
+        default: "app",
+    },
+    Opt {
         key: "reader_scale",
         label: "Reader mode text",
         help: "Size of articles opened in reader mode, relative to the interface text. Yellow and Blue change it while reading.",
@@ -270,7 +284,7 @@ pub fn pages() -> [Page; 5] {
         Page {
             title: "Display",
             icon: K::Film,
-            keys: &["language", "text_scale", "content_scale", "reader_scale", "reader_font", "font", "theme", "accent", "layout", "columns", "title_lines", "preview_text", "show_thumbs", "image_quality", "clock"],
+            keys: &["language", "text_scale", "content_scale", "content_ink", "content_font", "reader_scale", "reader_font", "font", "theme", "accent", "layout", "columns", "title_lines", "preview_text", "show_thumbs", "image_quality", "clock"],
         },
         Page {
             title: "Content",
@@ -430,6 +444,8 @@ impl Prefs {
         crate::ui::set_text_scale(self.num("text_scale").max(60) as u16);
         crate::ui::set_content_scale(self.num("content_scale").max(60) as u16);
         crate::ui::set_font(self.get("font"));
+        crate::ui::set_content_font(self.get("content_font"));
+        crate::ui::set_content_ink(self.num("content_ink").clamp(40, 100) as u8);
         crate::ui::set_theme(self.get("theme"));
         crate::ui::set_accent(self.get("accent"));
     }

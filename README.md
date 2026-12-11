@@ -69,8 +69,9 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   keyboard, or LG voice search where the TV lets the app use it. Any post or comment can be sent
   to a phone as a QR code.
 - **Display:** text size (70-175 %, for any TV size and distance) with a separate size for post and
-  comment text, five fonts, five themes (including OLED black), eight accent colours, picture
-  quality, title lines, clock.
+  comment text, five fonts, ten reading fonts for posts and comments, post and comment text in
+  white or softer greys (grey by default, easier on OLED), five themes (including OLED black),
+  eight accent colours, picture quality, title lines, clock.
 - **Content:** NSFW and spoilers blurred, hidden or shown; read posts dimmed or hidden; hidden
   subreddits and words; pinned posts hidden; scores, flairs and sites on or off.
 - **Languages:** English, Hungarian, German, Spanish, French and Russian: the TV's own, or the
