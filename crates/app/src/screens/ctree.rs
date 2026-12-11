@@ -116,15 +116,15 @@ pub fn height(c: &CItem, w: f32) -> f32 {
     match c {
         CItem::Comment { name, body, depth, collapsed, .. } => {
             let x = indent(*depth) + 20.0;
-            let head = ms as f32 * 1.42;
+            let head = ms as f32 * ui::LH;
             if *collapsed {
-                return head + 2.0 * 12.0;
+                return head + 2.0 * 7.0;
             }
             let laid = richtext::cached(&laid_key(name, body), body, w - x - 34.0, ui::csz(25));
             let pics = comment_pictures(body).len() as f32;
-            12.0 + head + 6.0 + laid.h + pics * (COMMENT_PIC_H + 12.0) + 14.0
+            7.0 + head + 2.0 + laid.h + pics * (COMMENT_PIC_H + 10.0) + 9.0
         }
-        CItem::More { .. } => ms as f32 * 1.42 + 24.0,
+        CItem::More { .. } => ms as f32 * ui::LH + 14.0,
     }
 }
 
@@ -229,7 +229,7 @@ pub fn draw(p: Painter, m: &dyn plx_machine::machine::Measure, prefs: &Prefs, c:
     let x = card.x + 20.0;
     match c {
         CItem::Comment { name, author, body, score, score_hidden, created, op, mod_, likes, collapsed, hidden, flair, stickied, saved, new, .. } => {
-            let y = card.y + 12.0;
+            let y = card.y + 7.0;
             let mut hx = x;
             let author_col = if *mod_ {
                 [0.3, 0.85, 0.45, 1.0]
@@ -278,17 +278,17 @@ pub fn draw(p: Painter, m: &dyn plx_machine::machine::Measure, prefs: &Prefs, c:
             if !*collapsed {
                 // The same width `height` laid it out at.
                 let laid = richtext::cached(&laid_key(name, body), body, r.x + r.w - x - 34.0, ui::csz(25));
-                let ty = y + ms as f32 * 1.42 + 6.0;
+                let ty = y + ms as f32 * ui::LH + 2.0;
                 richtext::draw(p, &laid, x, ty, look.clip, [0.93, 0.93, 0.95, 1.0], look.revealed);
                 // Pictures linked in the comment, under its text.
-                let mut py = ty + laid.h + 10.0;
+                let mut py = ty + laid.h + 8.0;
                 for url in comment_pictures(body) {
                     let box_ = Rect::new(x, py, (r.x + r.w - x - 34.0).min(COMMENT_PIC_H * 1.8), COMMENT_PIC_H);
                     ui::fill(p, box_, 10.0, [0.0, 0.0, 0.0, 0.35]);
                     if let images::Drawn::Loading = images::draw(p, images::THUMB, &url, box_, 10.0, Fit::Contain, ui::WHITE) {
                         ui::spinner(p, look.now_ms, box_.x + box_.w / 2.0, box_.y + box_.h / 2.0);
                     }
-                    py += COMMENT_PIC_H + 12.0;
+                    py += COMMENT_PIC_H + 10.0;
                 }
             }
         }
@@ -302,7 +302,7 @@ pub fn draw(p: Painter, m: &dyn plx_machine::machine::Measure, prefs: &Prefs, c:
             } else {
                 "Load more replies".to_string()
             };
-            ui::text_raw(p, &label, x, card.y + 12.0, ms, ui::accent(), ui::ALIGN_LEFT, true);
+            ui::text_raw(p, &label, x, card.y + 7.0, ms, ui::accent(), ui::ALIGN_LEFT, true);
         }
     }
 }

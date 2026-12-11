@@ -380,7 +380,7 @@ impl Screen<RdHost> for SettingsScreen {
                 let hs = ui::sz(25);
                 for l in ui::wrap_lines(f.measure, crate::i18n::tr(help), pw, hs, false, 8) {
                     ui::text_raw(p, &l, px, y, hs, ui::DIM, ui::ALIGN_LEFT, false);
-                    y += hs as f32 * 1.42;
+                    y += hs as f32 * ui::LH;
                 }
                 if let Act::Option(k) = act {
                     y += 20.0;
@@ -429,16 +429,16 @@ fn sample(p: Painter, m: &dyn plx_machine::machine::Measure, r: Rect) {
     let ts = ui::sz(26);
     for l in ui::wrap_lines(m, "Today I learned that octopuses have three hearts", w, ts, true, 2) {
         ui::text_raw(p, &l, x, y, ts, ui::WHITE, ui::ALIGN_LEFT, true);
-        y += ts as f32 * 1.42;
+        y += ts as f32 * ui::LH;
     }
     ui::text_raw(p, "r/todayilearned  \u{b7}  u/someone  \u{b7}  5h", x, y + 4.0, ui::sz(21), ui::DIM, ui::ALIGN_LEFT, false);
-    y += ui::sz(21) as f32 * 1.42 + 18.0;
+    y += ui::sz(21) as f32 * ui::LH + 18.0;
     let cs = ui::csz(25);
     for l in ui::wrap_lines(m, "And blue blood. Two of the hearts pump blood to the gills, the third to the rest of the body.", w, cs, false, 5) {
         if y + cs as f32 > r.y + r.h - 10.0 {
             break;
         }
         ui::text_raw(p, &l, x, y, cs, [0.92, 0.92, 0.94, 1.0], ui::ALIGN_LEFT, false);
-        y += cs as f32 * 1.42;
+        y += cs as f32 * ui::LH;
     }
 }

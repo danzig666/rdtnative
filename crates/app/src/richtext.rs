@@ -45,7 +45,7 @@ pub struct Laid {
 }
 
 fn line_h(size: i32) -> f32 {
-    (size as f32 * 1.42).round()
+    (size as f32 * ui::LH).round()
 }
 
 struct Ctx {
@@ -206,7 +206,7 @@ impl Ctx {
 
     fn blocks(&mut self, blocks: &[Block], x0: f32, w: f32, mut y: f32, ink: Ink) -> f32 {
         let size = self.base;
-        let gap = (size as f32 * 0.55).round();
+        let gap = (size as f32 * 0.42).round();
         for (k, b) in blocks.iter().enumerate() {
             if k > 0 {
                 y += gap;

@@ -121,7 +121,7 @@ impl ReaderScreen {
     }
 
     fn line_h(size: i32) -> f32 {
-        (size as f32 * 1.45).ceil()
+        (size as f32 * 1.36).ceil()
     }
 
     /// The height the article shows in.
@@ -179,7 +179,7 @@ impl ReaderScreen {
         let share = if self.height > 0.0 { self.target / self.height } else { 0.0 };
         self.lines.clear();
         let mut y = 0.0;
-        let gap = (base as f32 * 0.6).round();
+        let gap = (base as f32 * 0.48).round();
         let mut push = |kind: Kind, text: &str, size: i32, bold: bool, w: f32, y: &mut f32| {
             let lh = Self::line_h(size);
             let code = face_code(face, kind, bold, text);

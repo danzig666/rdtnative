@@ -265,7 +265,7 @@ impl Screen<RdHost> for SignInScreen {
             let ls = ui::sz(30);
             let why = "Signing in needs a Reddit API client ID, which you bring yourself: rdtnative comes without one. Enter it first in \u{201c}Set up Reddit API\u{201d}.";
             for (i, l) in ui::wrap_lines(f.measure, crate::i18n::tr(why), 1080.0, ls, false, 4).iter().enumerate() {
-                ui::text_raw(p, l, 160.0, 330.0 + i as f32 * ls as f32 * 1.42, ls, ui::WHITE, ui::ALIGN_LEFT, false);
+                ui::text_raw(p, l, 160.0, 330.0 + i as f32 * ls as f32 * ui::LH, ls, ui::WHITE, ui::ALIGN_LEFT, false);
             }
             common::toast(p, f.measure, cx);
             return;
@@ -273,7 +273,7 @@ impl Screen<RdHost> for SignInScreen {
         let kind = answer(st);
         let (intro, steps, tip) = texts(kind);
         for (i, l) in ui::wrap_lines(f.measure, crate::i18n::tr(intro), 1600.0, hs, false, 2).iter().enumerate() {
-            ui::text_raw(p, l, 160.0, 150.0 + i as f32 * hs as f32 * 1.42, hs, ui::DIM, ui::ALIGN_LEFT, false);
+            ui::text_raw(p, l, 160.0, 150.0 + i as f32 * hs as f32 * ui::LH, hs, ui::DIM, ui::ALIGN_LEFT, false);
         }
         let ls = ui::sz(26);
         let v = st.signin.as_ref();

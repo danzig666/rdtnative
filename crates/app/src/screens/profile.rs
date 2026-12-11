@@ -61,7 +61,7 @@ fn name_size() -> i32 {
 
 /// Where the buttons sit: under the name, the karma line, the cake day and the bio.
 fn bar_y() -> f32 {
-    36.0 + name_size() as f32 * 1.3 + ui::sz(24) as f32 * 1.42 + 2.0 * ui::sz(22) as f32 * 1.42 + 18.0
+    36.0 + name_size() as f32 * 1.3 + ui::sz(24) as f32 * ui::LH + 2.0 * ui::sz(22) as f32 * ui::LH + 18.0
 }
 
 fn bar_h() -> f32 {
@@ -98,7 +98,7 @@ fn cut_h(laid: &richtext::Laid, max: f32) -> f32 {
         .items
         .iter()
         .filter_map(|it| match it {
-            richtext::Item::Text { y, size, .. } => Some(y + (*size as f32 * 1.42).round()),
+            richtext::Item::Text { y, size, .. } => Some(y + (*size as f32 * ui::LH).round()),
             _ => None,
         })
         .filter(|b| *b <= max)
@@ -256,11 +256,11 @@ impl ProfileScreen {
                 let pic = post_pic(cx, it).is_some();
                 let room = w - 2.0 * PAD - if pic { tw + 20.0 } else { 0.0 };
                 let n = richtext::wrap_title(&it.post.title, room, ts, true, 2).len().max(1);
-                (richtext::title_h(n, ts) + 6.0 + ms as f32 * 1.42).max(if pic { th } else { 0.0 }) + 2.0 * PAD
+                (richtext::title_h(n, ts) + 6.0 + ms as f32 * ui::LH).max(if pic { th } else { 0.0 }) + 2.0 * PAD
             }
             UserItem::Comment(c) => {
-                let body = cut_h(&Self::comment_laid(c, w), ui::csz(24) as f32 * 1.42 * COMMENT_LINES);
-                PAD + ms as f32 * 1.42 + 8.0 + body + 8.0 + ms as f32 * 1.42 + PAD
+                let body = cut_h(&Self::comment_laid(c, w), ui::csz(24) as f32 * ui::LH * COMMENT_LINES);
+                PAD + ms as f32 * ui::LH + 8.0 + body + 8.0 + ms as f32 * ui::LH + PAD
             }
         }
     }
@@ -664,14 +664,14 @@ impl ProfileScreen {
                 tr("{} comment karma").replace("{}", &common::short_count(i.comment_karma))
             );
             ui::text_cut(p, m, &karma, x, y, w, ks, ui::DIM, ui::ALIGN_LEFT, false);
-            y += ks as f32 * 1.42;
+            y += ks as f32 * ui::LH;
             if i.created_utc > 0 {
                 let (yy, mm, dd) = rd_core::listing::utc_date(i.created_utc);
                 let age = rd_core::listing::age(i.created_utc, rd_core::now_secs() as i64);
                 let cake = format!("{}  ({age})", tr("Cake day: {}").replace("{}", &crate::i18n::full_date(yy, mm, dd)));
                 ui::text_cut(p, m, &cake, x, y, w, cs, ui::FAINT, ui::ALIGN_LEFT, false);
             }
-            y += cs as f32 * 1.42;
+            y += cs as f32 * ui::LH;
             if !i.bio.trim().is_empty() {
                 ui::text_cut(p, m, &i.bio.replace('\n', " "), x, y, w, cs, ui::FAINT, ui::ALIGN_LEFT, false);
             }
@@ -734,7 +734,7 @@ impl ProfileScreen {
         }
         let tw = r.x + r.w - PAD - tx;
         let lines = richtext::wrap_title(&it.post.title, tw, ts, true, 2);
-        let th = richtext::title_h(lines.len().max(1), ts) + 6.0 + ms as f32 * 1.42;
+        let th = richtext::title_h(lines.len().max(1), ts) + 6.0 + ms as f32 * ui::LH;
         let mut y = r.y + (r.h - th) / 2.0;
         y = richtext::draw_lines(p, m, &lines, tx, y, tw, ts, ui::WHITE, true) + 6.0;
         let mut meta = format!(
@@ -770,10 +770,10 @@ impl ProfileScreen {
         let sw = ui::text_raw(p, &sub, hx, y, ms, ui::accent(), ui::ALIGN_LEFT, true);
         let tx = hx + sw + 14.0;
         ui::text_cut(p, m, &c.link_title, tx, y, r.x + r.w - PAD - tx, ms, ui::DIM, ui::ALIGN_LEFT, false);
-        y += ms as f32 * 1.42 + 8.0;
+        y += ms as f32 * ui::LH + 8.0;
         // The text, cut after a few lines.
         let laid = Self::comment_laid(c, r.w);
-        let body_h = cut_h(&laid, ui::csz(24) as f32 * 1.42 * COMMENT_LINES);
+        let body_h = cut_h(&laid, ui::csz(24) as f32 * ui::LH * COMMENT_LINES);
         let clip = Rect::new(hx, y, r.x + r.w - PAD - hx, body_h);
         {
             let _scope = plx_ui::screen::ClipScope::open_in(p, clip);

@@ -792,7 +792,7 @@ impl Screen<RdHost> for KeyboardScreen {
             ui::text_cut(p, f.measure, crate::i18n::tr(&hint), field.x + 36.0, one_y, room, one, ui::FAINT, ui::ALIGN_LEFT, false);
         } else if multi {
             let size = ui::sz(30);
-            let line_h = size as f32 * 1.42;
+            let line_h = size as f32 * ui::LH;
             let fit = ((field.h - 18.0) / line_h).floor().max(1.0) as usize;
             // Characters a line holds at most (narrow letters): a paragraph's tail that long per
             // line wanted is all that is wrapped.

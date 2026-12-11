@@ -59,7 +59,7 @@ fn name_size() -> i32 {
 
 /// Where the buttons sit: under the name, the title and the numbers.
 fn bar_y() -> f32 {
-    36.0 + name_size() as f32 * 1.3 + ui::sz(26) as f32 * 1.42 + ui::sz(22) as f32 * 1.42 + 20.0
+    36.0 + name_size() as f32 * 1.3 + ui::sz(26) as f32 * ui::LH + ui::sz(22) as f32 * ui::LH + 20.0
 }
 
 fn bar_h() -> f32 {
@@ -449,7 +449,7 @@ impl SubInfoScreen {
         y += ns as f32 * 1.3;
         if let Some(i) = info {
             ui::text_cut(p, m, &i.sub.title, x, y, w, ts, ui::DIM, ui::ALIGN_LEFT, false);
-            y += ts as f32 * 1.42;
+            y += ts as f32 * ui::LH;
             let tr = crate::i18n::tr;
             let mut facts = vec![tr("{} members").replace("{}", &common::short_count(i.sub.subscribers))];
             if i.active > 0 {

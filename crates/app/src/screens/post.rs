@@ -146,7 +146,7 @@ fn split_x() -> f32 {
 
 /// The Live header's band over the comments.
 fn live_h() -> f32 {
-    ui::sz(22) as f32 * 1.42 + 20.0
+    ui::sz(22) as f32 * ui::LH + 20.0
 }
 
 /// The comment column: under the Live header while it shows.
@@ -207,11 +207,11 @@ impl PostScreen {
         // The key hints' band is under the columns.
         let h = 1080.0 - top - common::hint_band();
         let mut left = Flow::new(entry, G_POST, POST_BASE, Rect::new(ui::EDGE, top, split_x() - ui::EDGE - 30.0, h));
-        left.row_gap = 20.0;
+        left.row_gap = 12.0;
         left.pad_top = 6.0;
         left.margin = 30.0;
         let mut right = Flow::new(entry, G_COMMENTS, COM_BASE, comments_rect(false));
-        right.row_gap = 10.0;
+        right.row_gap = 6.0;
         right.pad_top = 6.0;
         right.margin = 40.0;
         let key = store::thread_key(&id, comment.as_deref());
@@ -352,7 +352,7 @@ impl PostScreen {
         let ts = Self::title_size();
         let ms = ui::sz(22);
         let n = richtext::wrap_title(&it.post.title, w - 2.0 * PAD, ts, true, 8).len().max(1);
-        PAD + ms as f32 * 1.42 + 8.0 + richtext::title_h(n, ts) + 10.0 + ms as f32 * 1.42 + PAD
+        PAD + ms as f32 * ui::LH + 8.0 + richtext::title_h(n, ts) + 10.0 + ms as f32 * ui::LH + PAD
     }
 
     fn body_laid(&self, it: &PostItem, w: f32) -> std::rc::Rc<richtext::Laid> {
@@ -1134,7 +1134,7 @@ impl PostScreen {
                 x += ui::text_width(m, &format!("r/{}", it.post.subreddit), ms, true) + 16.0;
                 let meta = format!("u/{}  \u{b7}  {}", it.post.author, rd_core::listing::age(it.post.created_utc, rd_core::now_secs() as i64));
                 ui::text_cut(p, m, &meta, x, y, r.x + r.w - PAD - x, ms, ui::DIM, ui::ALIGN_LEFT, false);
-                y += ms as f32 * 1.42 + 8.0;
+                y += ms as f32 * ui::LH + 8.0;
                 let lines = richtext::wrap_title(&it.post.title, r.w - 2.0 * PAD, ts, true, 8);
                 y = richtext::draw_lines(p, m, &lines, r.x + PAD, y, r.w - 2.0 * PAD, ts, ui::WHITE, true) + 10.0;
                 let mut bx = r.x + PAD;

@@ -314,7 +314,7 @@ impl MenuScreen {
         let row_h = ui::ls(64.0).max(56.0);
         let ts = ui::sz(28);
         let w = 760.0;
-        let title_h = if title.is_empty() { 0.0 } else { ui::sz(28) as f32 * 1.42 * 2.0 + 30.0 };
+        let title_h = if title.is_empty() { 0.0 } else { ui::sz(28) as f32 * ui::LH * 2.0 + 30.0 };
         let max_rows = ((1000.0 - title_h - 60.0) / row_h).floor().max(3.0) as usize;
         let h = n.min(max_rows) as f32 * row_h;
         let total = title_h + h + 40.0;
@@ -528,14 +528,14 @@ impl Screen<RdHost> for MenuScreen {
         ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, if self.live() { 0.2 } else { 0.55 }]);
         let r = self.list.rect;
         let ts = ui::sz(28);
-        let title_h = if self.title.is_empty() { 0.0 } else { ts as f32 * 1.42 * 2.0 + 30.0 };
+        let title_h = if self.title.is_empty() { 0.0 } else { ts as f32 * ui::LH * 2.0 + 30.0 };
         let panel = Rect::new(r.x - 20.0, r.y - title_h - 20.0, r.w + 40.0, r.h + title_h + 40.0);
         p.shadow(panel, 24.0, 50.0, 12.0, [0.0, 0.0, 0.0, 0.6]);
         ui::fill(p, panel, 24.0, ui::surface(0.1));
         if !self.title.is_empty() {
             let lines = ui::wrap_lines(f.measure, &self.title, r.w - 20.0, ts, true, 2);
             for (i, l) in lines.iter().enumerate() {
-                ui::text_cut(p, f.measure, l, r.x + 10.0, panel.y + 24.0 + i as f32 * ts as f32 * 1.42, r.w - 20.0, ts, ui::WHITE, ui::ALIGN_LEFT, true);
+                ui::text_cut(p, f.measure, l, r.x + 10.0, panel.y + 24.0 + i as f32 * ts as f32 * ui::LH, r.w - 20.0, ts, ui::WHITE, ui::ALIGN_LEFT, true);
             }
         }
         let rows: Vec<Row> = self.rows.iter().map(|(r, _)| r.clone()).collect();

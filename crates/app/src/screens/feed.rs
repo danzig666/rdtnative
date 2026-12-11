@@ -276,7 +276,7 @@ struct Head {
 }
 
 fn head_layout(it: &PostItem, w: f32, view: f32, thumbs: bool) -> Head {
-    let ms = ui::sz(21) as f32 * 1.42;
+    let ms = ui::sz(21) as f32 * ui::LH;
     let ts = ui::sz(32);
     let title = richtext::wrap_title(&it.post.title, w, ts, true, 3);
     let mut y = ms + 6.0 + richtext::title_h(title.len(), ts) + 8.0 + ms + 16.0;
@@ -389,16 +389,16 @@ impl FeedScreen {
                 f.rect = Rect::new(LEFT + 40.0, top, 1920.0 - 2.0 * LEFT - 80.0, bottom - top);
                 f.gap = 0.0;
                 f.row_gap = match self.layout {
-                    Layout::Compact => 8.0,
+                    Layout::Compact => 6.0,
                     Layout::Dense => 2.0,
-                    _ => 18.0,
+                    _ => 12.0,
                 };
             }
             Layout::Split => {
                 f.cols = 1;
                 f.rect = Rect::new(LEFT, top, SPLIT_W, bottom - top);
                 f.gap = 0.0;
-                f.row_gap = 6.0;
+                f.row_gap = 4.0;
                 f.margin = 80.0;
             }
             Layout::Large => {
@@ -492,15 +492,15 @@ impl FeedScreen {
             Layout::Cards => {
                 let img = if Self::thumbs_on(cx) { (w * 0.6).round() } else { 0.0 };
                 let n = richtext::wrap_title(&it.post.title, w - 2.0 * pad, ts, true, lines).len().max(1);
-                img + pad + richtext::title_h(lines.max(n), ts) + 8.0 + 2.0 * (ms as f32 * 1.42) + pad
+                img + pad + richtext::title_h(lines.max(n), ts) + 8.0 + 2.0 * (ms as f32 * ui::LH) + pad
             }
             Layout::List => {
                 let thumb = if Self::thumbs_on(cx) { list_thumb_w() * 0.62 } else { 0.0 };
                 let tw = w - if Self::thumbs_on(cx) { list_thumb_w() + 28.0 } else { 0.0 } - 2.0 * pad;
                 let n = richtext::wrap_title(&it.post.title, tw, ts, true, lines).len().max(1);
-                let mut text = richtext::title_h(n, ts) + 10.0 + 2.0 * (ms as f32 * 1.42);
+                let mut text = richtext::title_h(n, ts) + 10.0 + 2.0 * (ms as f32 * ui::LH);
                 if prefs.on("preview_text") && !it.preview.is_empty() {
-                    text += ui::csz(22) as f32 * 1.42 * 2.0 + 6.0;
+                    text += ui::csz(22) as f32 * ui::LH * 2.0 + 6.0;
                 }
                 text.max(thumb) + 2.0 * pad
             }
@@ -516,21 +516,21 @@ impl FeedScreen {
                     }
                 } else if !it.preview.is_empty() && prefs.on("preview_text") {
                     let laid = richtext::cached(&format!("prev:{}", it.post.id), &it.post.selftext, w - 2.0 * pad - 20.0, ui::csz(26));
-                    laid.h.min(ui::csz(26) as f32 * 1.42 * 8.0) + 30.0
+                    laid.h.min(ui::csz(26) as f32 * ui::LH * 8.0) + 30.0
                 } else {
                     0.0
                 };
-                pad + richtext::title_h(n, ts) + 12.0 + media + 14.0 + 2.0 * (ms as f32 * 1.42) + pad
+                pad + richtext::title_h(n, ts) + 12.0 + media + 14.0 + 2.0 * (ms as f32 * ui::LH) + pad
             }
-            Layout::Compact => (ts as f32 * 1.42) + (ms as f32 * 1.42) + 2.0 * 12.0,
-            Layout::Dense => ts as f32 * 1.42 + 14.0,
+            Layout::Compact => (ts as f32 * ui::LH) + (ms as f32 * ui::LH) + 2.0 * 8.0,
+            Layout::Dense => ts as f32 * ui::LH + 14.0,
             Layout::Split => {
                 let lines = lines.min(2);
                 let pic = Self::thumbs_on(cx) && self.pic_for(cx, it, split_thumb().0).is_some();
                 let thumb = if pic { split_thumb().1 } else { 0.0 };
                 let tw = w - 2.0 * 14.0 - if pic { split_thumb().0 + 18.0 } else { 0.0 };
                 let n = richtext::wrap_title(&it.post.title, tw, ts, true, lines).len().max(1);
-                (richtext::title_h(n, ts) + 4.0 + ms as f32 * 1.42).max(thumb) + 2.0 * 12.0
+                (richtext::title_h(n, ts) + 2.0 + ms as f32 * ui::LH).max(thumb) + 2.0 * 7.0
             }
         }
     }
@@ -1627,7 +1627,7 @@ impl FeedScreen {
             let pad = 18.0;
             if !it.preview.is_empty() && prefs.on("preview_text") && r.h > 80.0 {
                 let size = ui::csz(if r.w < 400.0 { 19 } else { 22 });
-                let lines = ((r.h - 2.0 * pad) / (size as f32 * 1.42)).floor().max(1.0) as usize;
+                let lines = ((r.h - 2.0 * pad) / (size as f32 * ui::LH)).floor().max(1.0) as usize;
                 let wrapped = richtext::wrap_title(&it.preview, r.w - 2.0 * pad, size, false, lines);
                 ui::fill(p, Rect::new(r.x, r.y, 6.0, r.h), 0.0, ui::with_alpha(ui::accent(), 0.5 * alpha));
                 richtext::draw_lines(p, m, &wrapped, r.x + pad + 4.0, r.y + pad, r.w - 2.0 * pad - 4.0, size, [0.85, 0.85, 0.88, alpha], false);
@@ -1714,7 +1714,7 @@ impl FeedScreen {
                     mx += w + 8.0;
                 }
                 ui::text_cut(p, m, &meta, mx, y, r.x + r.w - pad - mx, ms, dim, ui::ALIGN_LEFT, false);
-                y += ms as f32 * 1.42;
+                y += ms as f32 * ui::LH;
                 common::score_line(p, m, it, r.x + pad, y, ms, dim, show_scores);
             }
             Layout::List => {
@@ -1736,9 +1736,9 @@ impl FeedScreen {
                     mx += common::badge(p, m, mx, y + 2.0, fl, ui::with_alpha(ui::accent(), 0.25), ui::WHITE, (ms as f32 * 0.85) as i32) + 8.0;
                 }
                 ui::text_cut(p, m, &meta, mx, y, tx + tw - mx, ms, dim, ui::ALIGN_LEFT, false);
-                y += ms as f32 * 1.42;
+                y += ms as f32 * ui::LH;
                 common::score_line(p, m, it, tx, y, ms, dim, show_scores);
-                y += ms as f32 * 1.42 + 6.0;
+                y += ms as f32 * ui::LH + 6.0;
                 if prefs.on("preview_text") && !it.preview.is_empty() {
                     let size = ui::csz(22);
                     let wrapped = richtext::wrap_title(&it.preview, tw, size, false, 2);
@@ -1752,11 +1752,11 @@ impl FeedScreen {
                     mx += common::badge(p, m, mx, y + 2.0, fl, ui::with_alpha(ui::accent(), 0.25), ui::WHITE, (ms as f32 * 0.85) as i32) + 8.0;
                 }
                 ui::text_cut(p, m, &meta, mx, y, r.x + r.w - pad - mx, ms, dim, ui::ALIGN_LEFT, false);
-                y += ms as f32 * 1.42 + 4.0;
+                y += ms as f32 * ui::LH + 4.0;
                 let wrapped = richtext::wrap_title(&it.post.title, r.w - 2.0 * pad, ts, true, 3);
                 richtext::draw_lines(p, m, &wrapped, r.x + pad, y, r.w - 2.0 * pad, ts, ink, true);
                 y += richtext::title_h(wrapped.len().max(1), ts) + 12.0;
-                let media_h = r.y + r.h - pad - ms as f32 * 1.42 - 14.0 - y;
+                let media_h = r.y + r.h - pad - ms as f32 * ui::LH - 14.0 - y;
                 if media_h > 20.0 {
                     let mr = Rect::new(r.x, y, r.w, media_h);
                     if self.pic_for(cx, it, r.w).is_some() {
@@ -1817,10 +1817,10 @@ impl FeedScreen {
                 let tw = r.x + r.w - pad - tx;
                 let lines = lines.min(2);
                 let wrapped = richtext::wrap_title(&it.post.title, tw, ts, true, lines);
-                let th = richtext::title_h(wrapped.len().max(1), ts) + 4.0 + ms as f32 * 1.42;
+                let th = richtext::title_h(wrapped.len().max(1), ts) + 2.0 + ms as f32 * ui::LH;
                 let mut y = r.y + (r.h - th) / 2.0;
                 richtext::draw_lines(p, m, &wrapped, tx, y, tw, ts, ink, true);
-                y += richtext::title_h(wrapped.len().max(1), ts) + 4.0;
+                y += richtext::title_h(wrapped.len().max(1), ts) + 2.0;
                 let mut meta2 = format!(
                     "{}  \u{b7}  {} pts  \u{b7}  {}  \u{b7}  {}",
                     if with_sub { format!("r/{}", it.post.subreddit) } else { format!("u/{}", it.post.author) },
@@ -1839,7 +1839,7 @@ impl FeedScreen {
                 ui::text_cut(p, m, &meta2, tx, y, tw, ms, col, ui::ALIGN_LEFT, false);
             }
             Layout::Compact => {
-                let y = r.y + 12.0;
+                let y = r.y + 8.0;
                 if focused {
                     // (ground drawn above)
                 } else {
@@ -1867,7 +1867,7 @@ impl FeedScreen {
                 if let Some(b) = common::media_badge(it).filter(|b| !b.starts_with('\u{2197}')) {
                     meta2.push_str(&format!("  \u{b7}  {b}"));
                 }
-                ui::text_cut(p, m, &meta2, tx, y + ts as f32 * 1.42, tw, ms, dim, ui::ALIGN_LEFT, false);
+                ui::text_cut(p, m, &meta2, tx, y + ts as f32 * ui::LH, tw, ms, dim, ui::ALIGN_LEFT, false);
             }
         }
         if focused {
@@ -1922,14 +1922,14 @@ impl FeedScreen {
             let ms = ui::sz(21);
             let meta = common::post_meta(it, cx, true);
             ui::text_cut(p, m, &meta, x, y, w, ms, ui::DIM, ui::ALIGN_LEFT, false);
-            y += ms as f32 * 1.42 + 6.0;
+            y += ms as f32 * ui::LH + 6.0;
             let ts = ui::sz(32);
             y = richtext::draw_lines(p, m, &head.title, x, y, w, ts, ui::WHITE, true) + 8.0;
             let w_score = common::score_line(p, m, it, x, y, ms, ui::DIM, prefs.on("show_scores"));
             if let (Some(fl), true) = (&it.post.link_flair_text, prefs.on("show_flair")) {
                 common::badge(p, m, x + w_score + 20.0, y + 2.0, fl, ui::with_alpha(ui::accent(), 0.3), ui::WHITE, (ms as f32 * 0.85) as i32);
             }
-            y += ms as f32 * 1.42 + 16.0;
+            y += ms as f32 * ui::LH + 16.0;
             let blur = (it.post.over_18 && prefs.get("nsfw") == "blur") || (it.post.spoiler && prefs.get("spoilers") == "blur");
             if let (Some(h), Some((url, _, _))) = (head.pic_h, preview_pic(it)) {
                 let r = Rect::new(x, y, w, h);

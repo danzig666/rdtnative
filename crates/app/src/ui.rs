@@ -13,6 +13,8 @@ pub const ALIGN_LEFT: i32 = 0;
 pub const ALIGN_CENTER: i32 = 1;
 pub const ALIGN_RIGHT: i32 = 2;
 
+/// Line height, as a share of the text size: compact (was 1.42), with room for descenders.
+pub const LH: f32 = 1.3;
 /// The side margin of every page: content runs from here to as far from the right edge.
 pub const EDGE: f32 = 36.0;
 pub const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];

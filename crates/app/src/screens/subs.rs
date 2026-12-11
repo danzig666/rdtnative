@@ -441,7 +441,7 @@ impl Screen<RdHost> for SubsScreen {
                     meta.push(s.title.clone());
                 }
                 ui::text_cut(p, f.measure, &meta.join("  \u{b7}  "), tx, y, tw, ms, ui::DIM, ui::ALIGN_LEFT, false);
-                y += ms as f32 * 1.42;
+                y += ms as f32 * ui::LH;
                 if !s.desc.is_empty() {
                     ui::text_cut(p, f.measure, &s.desc.replace('\n', " "), tx, y, tw, ms, ui::FAINT, ui::ALIGN_LEFT, false);
                 }
@@ -513,7 +513,7 @@ impl InboxScreen {
         }
         self.sig.set(st.inbox.gen);
         let w = self.flow.col_w();
-        let most = ui::csz(24) as f32 * 1.42 * CARD_LINES;
+        let most = ui::csz(24) as f32 * ui::LH * CARD_LINES;
         let mut cut = Vec::new();
         let heights: Vec<f32> = st
             .messages
@@ -521,7 +521,7 @@ impl InboxScreen {
             .map(|m| {
                 let laid = richtext::cached(&m.name, &m.body, w - 48.0, ui::csz(24));
                 cut.push(laid.h > most + 1.0);
-                24.0 + ui::sz(24) as f32 * 1.42 * 2.0 + laid.h.min(most) + 24.0
+                24.0 + ui::sz(24) as f32 * ui::LH * 2.0 + laid.h.min(most) + 24.0
             })
             .collect();
         self.flow.set_heights(&heights);
@@ -690,7 +690,7 @@ impl Screen<RdHost> for InboxScreen {
                 let w = r.w - 48.0;
                 let mut y = r.y + 16.0;
                 ui::text_cut(p, f.measure, &m.subject, x, y, w, ts, ui::WHITE, ui::ALIGN_LEFT, true);
-                y += ts as f32 * 1.42;
+                y += ts as f32 * ui::LH;
                 let mut meta = format!("u/{}  \u{b7}  {}", m.author, rd_core::listing::age(m.created, rd_core::now_secs() as i64));
                 if let Some(s) = &m.subreddit {
                     meta.push_str(&format!("  \u{b7}  r/{s}"));
@@ -700,7 +700,7 @@ impl Screen<RdHost> for InboxScreen {
                 if focused && cut.get(i).copied().unwrap_or(false) {
                     ui::text(p, "OK reads all \u{203a}", x + w, y, ts, ui::accent(), ui::ALIGN_RIGHT, true);
                 }
-                y += ts as f32 * 1.42;
+                y += ts as f32 * ui::LH;
                 {
                     let laid = richtext::cached(&m.name, &m.body, w, ui::csz(24));
                     let clip = Rect::new(r.x, y, r.w, r.y + r.h - y - 8.0);
