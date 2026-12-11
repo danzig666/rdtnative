@@ -303,9 +303,9 @@ fn head_layout(it: &PostItem, w: f32, view: f32, thumbs: bool) -> Head {
             }
         }
     }
-    // A picture or video post: its comments start under the pane's bottom edge.
-    let h = if media_post(it, thumbs) && pic_h.is_some() { y.max(view) } else { y };
-    Head { title, pic_h, text, link, h }
+    // Comments start right under the picture (a picture is never taller than the pane allows).
+    let _ = view;
+    Head { title, pic_h, text, link, h: y }
 }
 
 impl FeedScreen {
