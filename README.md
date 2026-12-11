@@ -51,9 +51,11 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   it to read next, Right goes to the post's comments, Red loads the page again, and it reopens
   where you left it. OK shows a QR code for a phone, and again opens the page in the TV's
   browser. Other links open in the TV's browser or as a QR code.
-- **Comments:** threaded with coloured depth rails; collapse with OK; "load more" and "continue
-  this thread" in place; pictures and GIFs in comments; Left goes to the parent, Right to the
-  next thread. Links to a comment open on that comment. Comments new since your last visit are
+- **Comments:** threaded with coloured depth rails; "load more" and "continue this thread" in
+  place; pictures and GIFs in comments; Left goes to the parent, Right to the next thread. OK on
+  a comment follows its link (Reddit posts, comments, subreddits and users in the app, web pages
+  in reader mode or the TV's browser), lists them when there are several, and collapses a
+  comment without links. Links to a comment open on that comment. Comments new since your last visit are
   marked (CH▲ / CH▼ jump between them), and **Live mode** keeps match and game threads updating.
 - **Lean back:** a **slideshow** or a **video channel** of any feed (the Play button): pictures
   change every few seconds, videos play to the end. An optional **idle screen** shows pictures

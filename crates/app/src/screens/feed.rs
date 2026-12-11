@@ -2009,10 +2009,10 @@ impl FeedScreen {
         let Some(id) = self.preview_post(cx).map(|it| it.post.id.clone()) else { return };
         let row = self.pv_rows.borrow().get(r).cloned();
         match row {
-            Some(CItem::Comment { name, body, .. }) => {
+            Some(CItem::Comment { name, body, collapsed, .. }) => {
                 if body.contains(">!") && !self.pv_revealed.borrow().contains(&name) {
                     self.pv_revealed.borrow_mut().insert(name);
-                } else {
+                } else if collapsed || !ctree::follow_links(&id, &id, &name, &body, fx) {
                     fx.push(Fx::App(RdFx::ToggleComment { post: id, name }));
                 }
             }

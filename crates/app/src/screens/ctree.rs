@@ -2,14 +2,14 @@
 //! post page's comment column and the two-pane preview.
 
 use super::common;
-use crate::host::{RdFx, RdHost};
+use crate::host::{MenuKind, RdArg, RdFx, RdHost};
 use crate::i18n::tr;
 use crate::images::{self, Fit};
 use crate::prefs::Prefs;
 use crate::richtext;
 use crate::store::ThreadState;
 use crate::ui::{self, icon::Kind as Icon};
-use plx_machine::machine::{Effects, Fx};
+use plx_machine::machine::{Effects, Fx, NavOp};
 use plx_ui::{Painter, Rect};
 use rd_core::comments::{self, Row as CRow};
 use std::collections::HashSet;
@@ -161,6 +161,44 @@ pub fn save(c: Option<CItem>, fx: &mut Effects<'_, RdHost>) {
     }
 }
 
+/// The links OK follows in a comment: Reddit links and web pages in its text, in order, without
+/// the pictures already shown under it.
+pub fn comment_links(body: &str) -> Vec<String> {
+    let pics = comment_pictures(body);
+    let mut out: Vec<String> = Vec::new();
+    for (u, _) in rd_core::markdown::links(&rd_core::markdown::parse(body)) {
+        let lower = u.to_ascii_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("/r/") || lower.starts_with("/u/")) {
+            continue;
+        }
+        if pics.contains(&rd_core::media::unwrap_media_url(&u)) || out.contains(&u) {
+            continue;
+        }
+        out.push(u);
+    }
+    out
+}
+
+/// OK on comment `name` of thread `thread` (post `post_id`): its one link opens, several are
+/// listed to pick from. False when it has none (OK then opens or closes the comment).
+pub fn follow_links(thread: &str, post_id: &str, name: &str, body: &str, fx: &mut Effects<'_, RdHost>) -> bool {
+    let links = comment_links(body);
+    match links.as_slice() {
+        [] => false,
+        [url] => {
+            match rd_core::listing::parse_reddit_link(url) {
+                Some(link) => super::post::open_reddit_link(link, fx),
+                None => fx.push(Fx::Nav(NavOp::Push(RdArg::Link { url: url.clone(), post: Some(post_id.to_string()) }))),
+            }
+            true
+        }
+        _ => {
+            fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Links(thread.to_string(), name.to_string())))));
+            true
+        }
+    }
+}
+
 /// Pictures a comment links to (Reddit and Imgur uploads), at most two: shown under its text.
 pub fn comment_pictures(body: &str) -> Vec<String> {
     if !body.contains("redd.it/") && !body.contains("imgur.com/") {
@@ -304,5 +342,22 @@ pub fn draw(p: Painter, m: &dyn plx_machine::machine::Measure, prefs: &Prefs, c:
             };
             ui::text_raw(p, &label, x, card.y + 7.0, ms, ui::accent(), ui::ALIGN_LEFT, true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::comment_links;
+
+    #[test]
+    fn links_ok_follows() {
+        let body = "See [the article](https://example.com/story) and \
+                    https://www.reddit.com/r/rust/comments/abc123/title/ and /r/pics, \
+                    plus https://i.redd.it/abcdef.jpg and [the article](https://example.com/story) again.";
+        assert_eq!(
+            comment_links(body),
+            vec!["https://example.com/story".to_string(), "https://www.reddit.com/r/rust/comments/abc123/title/".to_string(), "https://www.reddit.com/r/pics".to_string()]
+        );
+        assert!(comment_links("no links here").is_empty());
     }
 }

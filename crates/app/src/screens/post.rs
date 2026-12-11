@@ -865,11 +865,12 @@ impl Machine<RdHost> for PostScreen {
                     self.activate_bar((e - BAR_BASE) as usize, cx, fx);
                 } else if let Some(i) = self.right.index(e) {
                     match self.comment_at(i) {
-                        Some(CItem::Comment { name, body, .. }) => {
-                            // A comment with hidden spoilers reveals them first.
+                        Some(CItem::Comment { name, body, collapsed, .. }) => {
+                            // A comment with hidden spoilers reveals them first; then its links
+                            // (one opens, several are listed); one without links opens or closes.
                             if body.contains(">!") && !self.revealed.borrow().contains(&name) {
                                 self.revealed.borrow_mut().insert(name);
-                            } else {
+                            } else if collapsed || !ctree::follow_links(&self.key, &self.id, &name, &body, fx) {
                                 fx.push(Fx::App(RdFx::ToggleComment { post: self.key.clone(), name }));
                             }
                         }
@@ -1341,7 +1342,18 @@ impl Screen<RdHost> for PostScreen {
         let new = self.new_count() > 0;
         let hints = |base: &[common::Hint]| if new { common::with_hint(base, common::NEW_COMMENTS_HINT) } else { base.to_vec() };
         match focus {
-            Some(e) if self.right.index(e).is_some() => common::key_hints(f.painter, f.measure, cx, 1080.0, &hints(common::COMMENT_HINTS)),
+            Some(e) if self.right.index(e).is_some() => {
+                let links = match self.right.index(e).and_then(|i| self.comment_at(i)) {
+                    Some(CItem::Comment { body, collapsed: false, .. }) => ctree::comment_links(&body).len(),
+                    _ => 0,
+                };
+                let base = match links {
+                    0 => hints(common::COMMENT_HINTS),
+                    1 => common::with_hint(&hints(common::COMMENT_HINTS), (None, "OK opens the link")),
+                    _ => common::with_hint(&hints(common::COMMENT_HINTS), (None, "OK lists the links")),
+                };
+                common::key_hints(f.painter, f.measure, cx, 1080.0, &base)
+            }
             Some(e) if self.left.index(e).is_some() => common::key_hints(f.painter, f.measure, cx, 1080.0, &hints(common::POST_HINTS)),
             _ => {}
         }
