@@ -3,7 +3,7 @@
 //! for a phone and, pressed again, opens the page in the TV's browser. A page with no readable
 //! article shows the QR code straight away.
 
-use super::common::{self, Hint, State};
+use super::common::{self, Color, Hint, State};
 use crate::host::{RdArg, RdFx, RdHost, RdMsg};
 use crate::i18n::tr;
 use crate::store::ArticleState;
@@ -57,6 +57,8 @@ pub struct ReaderScreen {
     restore: Option<f32>,
     over: Over,
     qr: Option<QrCode>,
+    /// The reader's text size (percent; Settings › Display, or Yellow and Blue here).
+    scale: i64,
     /// BACK went down to close what covers the article: its up edge is ours too.
     back_taken: bool,
     state: State,
@@ -76,6 +78,7 @@ impl ReaderScreen {
             over: Over::None,
             qr: None,
             back_taken: false,
+            scale: 100,
         }
     }
 
@@ -90,8 +93,13 @@ impl ReaderScreen {
         matches!(cx.views.store.reading(&self.url).map(|r| &r.state), Some(ArticleState::Failed))
     }
 
-    fn body_size() -> i32 {
-        ui::sz(30)
+    /// Design size `n` at the user's text size and the reader's own (Yellow A−, Blue A+).
+    fn rs(&self, n: i32) -> i32 {
+        ((ui::sz(n) as f32 * self.scale as f32 / 100.0).round() as i32).clamp(12, 79)
+    }
+
+    fn body_size(&self) -> i32 {
+        self.rs(30)
     }
 
     fn line_h(size: i32) -> f32 {
@@ -112,7 +120,8 @@ impl ReaderScreen {
     }
 
     fn layout(&mut self, m: &dyn plx_machine::machine::Measure, a: &Arc<Article>) {
-        let base = Self::body_size();
+        let base = self.body_size();
+        let (title, heading, code) = (self.rs(44), self.rs(35), self.rs(25));
         if self.laid.as_ref().is_some_and(|(l, s)| Arc::ptr_eq(l, a) && *s == base) {
             return;
         }
@@ -138,18 +147,18 @@ impl ReaderScreen {
             }
         };
         if !a.title.is_empty() {
-            push(Kind::Heading, &a.title, ui::sz(44), true, W, &mut y);
+            push(Kind::Heading, &a.title, title, true, W, &mut y);
             y += gap * 1.5;
         }
         for (i, (k, s)) in a.parts.iter().enumerate() {
             match k {
                 Kind::Heading => {
                     y += gap * 0.5;
-                    push(*k, s, ui::sz(35), true, W, &mut y);
+                    push(*k, s, heading, true, W, &mut y);
                 }
                 Kind::Bullet => push(*k, &format!("\u{2022}  {s}"), base, false, W - 30.0, &mut y),
                 Kind::Quote => push(*k, s, base, false, W - 40.0, &mut y),
-                Kind::Code => push(*k, s, ui::sz(25), false, W - 40.0, &mut y),
+                Kind::Code => push(*k, s, code, false, W - 40.0, &mut y),
                 Kind::Body => push(*k, s, base, false, W, &mut y),
             }
             // Bullets of one list stay together.
@@ -184,7 +193,7 @@ impl ReaderScreen {
     }
 
     fn key(&mut self, key: Key, sym: u32, wcode: u32, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
-        let lh = Self::line_h(Self::body_size());
+        let lh = Self::line_h(self.body_size());
         let n_links = self.article(cx).map_or(0, |a| a.links.len());
         if let Over::Links(i) = self.over {
             match key {
@@ -233,8 +242,28 @@ impl Machine<RdHost> for ReaderScreen {
             }
             return Handled::Yes;
         }
+        if let Some(c) = common::color_key(ev).filter(|_| cx.views.store.prefs.on("color_keys")) {
+            if common::undo_hide_first(c, cx, fx) {
+                return Handled::Yes;
+            }
+            let d = match c {
+                Color::Yellow => -1,
+                Color::Blue => 1,
+                _ => return Handled::Yes,
+            };
+            let sizes = crate::prefs::opt("reader_scale").map_or(&[][..], |o| o.values);
+            let now = cx.views.store.prefs.get("reader_scale");
+            if let Some(i) = sizes.iter().position(|(v, _)| *v == now) {
+                let j = (i as i64 + d).clamp(0, sizes.len() as i64 - 1) as usize;
+                if j != i {
+                    fx.push(Fx::App(RdFx::SetPref("reader_scale", sizes[j].0.to_string())));
+                    fx.push(Fx::App(RdFx::Toast(format!("{} {}", tr("Text size"), sizes[j].1))));
+                }
+            }
+            return Handled::Yes;
+        }
         if let Some(dy) = common::wheel_dy(ev) {
-            self.scroll_by(-dy * Self::line_h(Self::body_size()));
+            self.scroll_by(-dy * Self::line_h(self.body_size()));
             fx.invalidate(Provenance::Input);
             return Handled::Yes;
         }
@@ -308,7 +337,7 @@ impl Focusable<RdHost> for ReaderScreen {
     }
 }
 
-const HINTS: &[Hint] = &[(None, "\u{2191}\u{2193} scroll"), (None, "CH\u{25B2}\u{25BC} page"), (None, "\u{2190} links"), (None, "OK QR code \u{b7} browser"), (None, "BACK returns")];
+const HINTS: &[Hint] = &[(Some(Color::Yellow), "A\u{2212}"), (Some(Color::Blue), "A+"), (None, "\u{2191}\u{2193} scroll"), (None, "CH\u{25B2}\u{25BC} page"), (None, "\u{2190} links"), (None, "OK QR code \u{b7} browser"), (None, "BACK returns")];
 const LINK_HINTS: &[Hint] = &[(None, "OK reads it"), (None, "\u{2191}\u{2193} choose"), (None, "BACK returns")];
 const QR_HINTS: &[Hint] = &[(None, "OK opens it in the TV's browser"), (None, "BACK returns")];
 
@@ -335,6 +364,7 @@ impl Screen<RdHost> for ReaderScreen {
         let p = f.painter;
         let m = f.measure;
         let host = rd_core::media::host(&self.url);
+        self.scale = cx.views.store.prefs.num("reader_scale").clamp(50, 250);
         let Some(a) = self.article(cx) else {
             ui::text_raw(p, &host, 960.0, 120.0, ui::sz(40), ui::WHITE, ui::ALIGN_CENTER, true);
             if self.failed(cx) {
@@ -382,7 +412,7 @@ impl Screen<RdHost> for ReaderScreen {
                     ui::fill(p, Rect::new(X0, y, W, lh), 0.0, ui::surface(0.08));
                     (X0 + 20.0, [0.62, 0.87, 0.81, 1.0])
                 }
-                Kind::Heading => (X0, if l.size == ui::sz(44) { ui::WHITE } else { ui::accent() }),
+                Kind::Heading => (X0, if l.size == self.rs(44) { ui::WHITE } else { ui::accent() }),
                 Kind::Bullet if !l.text.starts_with('\u{2022}') => (X0 + 30.0, ui::WHITE),
                 _ => (X0, ui::WHITE),
             };

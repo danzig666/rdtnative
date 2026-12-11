@@ -45,6 +45,13 @@ pub const OPTS: &[Opt] = &[
         default: "100",
     },
     Opt {
+        key: "reader_scale",
+        label: "Reader mode text",
+        help: "Size of articles opened in reader mode, relative to the interface text. Yellow and Blue change it while reading.",
+        values: &[("80", "80%"), ("90", "90%"), ("100", "100%"), ("110", "110%"), ("125", "125%"), ("140", "140%"), ("160", "160%")],
+        default: "100",
+    },
+    Opt {
         key: "font",
         label: "Font",
         help: "The typeface of the whole app.",
@@ -256,7 +263,7 @@ pub fn pages() -> [Page; 5] {
         Page {
             title: "Display",
             icon: K::Film,
-            keys: &["language", "text_scale", "content_scale", "font", "theme", "accent", "layout", "columns", "title_lines", "preview_text", "show_thumbs", "image_quality", "clock"],
+            keys: &["language", "text_scale", "content_scale", "reader_scale", "font", "theme", "accent", "layout", "columns", "title_lines", "preview_text", "show_thumbs", "image_quality", "clock"],
         },
         Page {
             title: "Content",

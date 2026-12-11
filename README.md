@@ -46,8 +46,8 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   (opens in ytnative or LG's YouTube app), crossposts, and Reddit markdown (headings, quotes,
   lists, code, tables, spoilers, links).
 - **Reader mode:** a link to an article opens as plain text, without the site's pictures, ads or
-  scripts: Up and Down scroll, CH▲▼ by the page, Left lists the links in it to read next, and it
-  reopens where you left it. OK shows a QR code for a phone, and again opens the page in the
+  scripts: Up and Down scroll, CH▲▼ by the page, Yellow and Blue make the text smaller or larger,
+  Left lists the links in it to read next, and it reopens where you left it. OK shows a QR code for a phone, and again opens the page in the
   TV's browser. Other links open in the TV's browser or as a QR code.
 - **Comments:** threaded with coloured depth rails; collapse with OK; "load more" and "continue
   this thread" in place; pictures and GIFs in comments; Left goes to the parent, Right to the
