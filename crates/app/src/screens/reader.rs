@@ -22,6 +22,9 @@ use std::sync::Arc;
 const G: GroupId = GroupId(1);
 const X0: f32 = ui::EDGE;
 const W: f32 = 1920.0 - 2.0 * ui::EDGE;
+/// The article's column: wide side margins, a comfortable line length to read from the sofa.
+const TX: f32 = 340.0;
+const TW: f32 = 1920.0 - 2.0 * TX;
 const TOP: f32 = 124.0;
 const QR: Rect = Rect::new(735.0, 300.0, 450.0, 450.0);
 /// Rows of the links list on screen at once.
@@ -198,19 +201,19 @@ impl ReaderScreen {
             }
         };
         if !a.title.is_empty() {
-            push(Kind::Heading, &a.title, title, true, W, &mut y);
+            push(Kind::Heading, &a.title, title, true, TW, &mut y);
             y += gap * 1.5;
         }
         for (i, (k, s)) in a.parts.iter().enumerate() {
             match k {
                 Kind::Heading => {
                     y += gap * 0.5;
-                    push(*k, s, heading, true, W, &mut y);
+                    push(*k, s, heading, true, TW, &mut y);
                 }
-                Kind::Bullet => push(*k, &format!("\u{2022}  {s}"), base, false, W - 30.0, &mut y),
-                Kind::Quote => push(*k, s, base, false, W - 40.0, &mut y),
-                Kind::Code => push(*k, s, code, false, W - 40.0, &mut y),
-                Kind::Body => push(*k, s, base, false, W, &mut y),
+                Kind::Bullet => push(*k, &format!("\u{2022}  {s}"), base, false, TW - 30.0, &mut y),
+                Kind::Quote => push(*k, s, base, false, TW - 40.0, &mut y),
+                Kind::Code => push(*k, s, code, false, TW - 40.0, &mut y),
+                Kind::Body => push(*k, s, base, false, TW, &mut y),
             }
             // Bullets of one list stay together.
             let next_bullet = *k == Kind::Bullet && a.parts.get(i + 1).is_some_and(|(n, _)| *n == Kind::Bullet);
@@ -507,16 +510,16 @@ impl Screen<RdHost> for ReaderScreen {
             let lh = Self::line_h(l.size);
             let (x, ink) = match l.kind {
                 Kind::Quote => {
-                    ui::fill(p, Rect::new(X0 + 4.0, y, 4.0, lh), 1.0, ui::accent());
-                    (X0 + 40.0, ui::DIM)
+                    ui::fill(p, Rect::new(TX + 4.0, y, 4.0, lh), 1.0, ui::accent());
+                    (TX + 40.0, ui::DIM)
                 }
                 Kind::Code => {
-                    ui::fill(p, Rect::new(X0, y, W, lh), 0.0, ui::surface(0.08));
-                    (X0 + 20.0, [0.62, 0.87, 0.81, 1.0])
+                    ui::fill(p, Rect::new(TX, y, TW, lh), 0.0, ui::surface(0.08));
+                    (TX + 20.0, [0.62, 0.87, 0.81, 1.0])
                 }
-                Kind::Heading => (X0, if l.size == self.rs(44) { ui::WHITE } else { ui::accent() }),
-                Kind::Bullet if !l.text.starts_with('\u{2022}') => (X0 + 30.0, ui::WHITE),
-                _ => (X0, ui::WHITE),
+                Kind::Heading => (TX, if l.size == self.rs(44) { ui::WHITE } else { ui::accent() }),
+                Kind::Bullet if !l.text.starts_with('\u{2022}') => (TX + 30.0, ui::WHITE),
+                _ => (TX, ui::WHITE),
             };
             ui::text_code(p, &l.text, x, y + (lh - l.size as f32 * 1.25) / 2.0, l.size, ink, ui::ALIGN_LEFT, l.code);
         }

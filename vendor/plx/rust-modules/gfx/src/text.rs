@@ -398,17 +398,18 @@ pub fn reading_style(fam: usize, bold: bool) -> c_int {
     ((face as c_int) << 4) | bold as c_int
 }
 
-static READING_COV: [std::sync::OnceLock<Option<plx_base::fontcov::Coverage>>; 2 * READING.len()] =
-    [const { std::sync::OnceLock::new() }; 2 * READING.len()];
+static EXTRA_COV: [std::sync::OnceLock<Option<plx_base::fontcov::Coverage>>; EXTRA_FACES] =
+    [const { std::sync::OnceLock::new() }; EXTRA_FACES];
 
-/// `style` for drawing `s`: a reading family lacks most scripts, so a string with a character it
-/// does not have (and the app font does) is drawn in the app font instead.
+/// `style` for drawing `s`: an extra face (another app font, a reading family) lacks symbols and
+/// scripts the app font has (arrows, ▲▼, ↔), so a string with a character it does not have (and
+/// the app font does) is drawn in the app font instead. Every render and measure goes through it.
 pub fn fit_style(style: c_int, s: &str) -> c_int {
     let face = ((style >> 4) & 0x3f) as usize;
-    if face < 9 || face > EXTRA_FACES || s.is_ascii() {
+    if face < 1 || face > EXTRA_FACES || s.is_ascii() {
         return style;
     }
-    let cov = READING_COV[face - 9].get_or_init(|| plx_base::fontcov::of_file(&plx_base::paths::in_app_dir(extra_face_file(face))).ok());
+    let cov = EXTRA_COV[face - 1].get_or_init(|| plx_base::fontcov::of_file(&plx_base::paths::in_app_dir(extra_face_file(face))).ok());
     let missing = s.chars().any(|c| !c.is_ascii() && !cov.as_ref().is_some_and(|v| v.contains(c as u32)) && link_covers(Link::Base, c as u32));
     if missing {
         style & 1
@@ -2022,6 +2023,9 @@ unsafe fn text_tex_miss(
     bold: c_int,
     hash: u64,
 ) -> (c_uint, c_int, c_int, c_int, c_int, c_int) {
+    // Cached under the asked style, drawn in the face that has its characters.
+    let key_bold = bold;
+    let bold = std::str::from_utf8(s_bytes).map_or(bold, |st| fit_style(bold, st));
     // A string the base face cannot draw on its own, or one with right-to-left text, goes through
     // the run compositor; everything else — every ASCII string, and every string Inter fully
     // covers — takes the single `TTF_RenderUTF8_Blended` it always did, byte for byte. A
@@ -2034,7 +2038,7 @@ unsafe fn text_tex_miss(
     if let Some((px, w, h, rise)) = composed {
         let (ink_t, ink_b) = buf_ink_v(&px, w, h);
         let tex = crate::gfx::upload_rgba(0, w, h, px.as_ptr());
-        return cache_store(s_bytes, hash, sz, bold, tex, w, h, ink_t, ink_b, rise);
+        return cache_store(s_bytes, hash, sz, key_bold, tex, w, h, ink_t, ink_b, rise);
     }
 
     let f = font_at(sz, bold);
@@ -2074,7 +2078,7 @@ unsafe fn text_tex_miss(
         crate::gfx::upload_rgba(0, sw, sh, packed.as_ptr())
     };
     SDL_FreeSurface(surf);
-    cache_store(s_bytes, hash, sz, bold, tex, sw, sh, ink_t, ink_b, 0)
+    cache_store(s_bytes, hash, sz, key_bold, tex, sw, sh, ink_t, ink_b, 0)
 }
 
 /// **Which slot a new entry takes**, and the whole of the eviction policy — pure, over the array,
@@ -2295,8 +2299,9 @@ pub fn text_bounds(s: *const c_char, sz: c_int, bold: c_int) -> (f32,f32) {
             return (unmeasured_width(CStr::from_ptr(s).to_bytes().len(), sz), sz as f32);
         }
         let text = CStr::from_ptr(s);
+        let fit = std::str::from_utf8(text.to_bytes()).map_or(bold, |st| fit_style(bold, st));
         MEASURED_BOUNDS.with(|cache| cache.borrow_mut().bounds(text, sz, bold,
-            || measure_native_bounds(text, sz, bold)))
+            || measure_native_bounds(text, sz, fit)))
     }
 }
 
