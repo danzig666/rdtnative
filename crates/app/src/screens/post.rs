@@ -153,7 +153,7 @@ fn live_h() -> f32 {
 fn comments_rect(live: bool) -> Rect {
     let top = top_h() + if live { live_h() } else { 0.0 };
     // The key hints' band is under the comments.
-    Rect::new(split_x() + 20.0, top, 1920.0 - split_x() - 20.0 - 60.0, 1080.0 - top - common::hint_band())
+    Rect::new(split_x() + 20.0, top, 1920.0 - split_x() - 20.0 - ui::EDGE, 1080.0 - top - common::hint_band())
 }
 
 /// The row after `at` (before it when not `forward`) whose flag is set, round the ends; from the
@@ -206,7 +206,7 @@ impl PostScreen {
         let top = top_h();
         // The key hints' band is under the columns.
         let h = 1080.0 - top - common::hint_band();
-        let mut left = Flow::new(entry, G_POST, POST_BASE, Rect::new(60.0, top, split_x() - 60.0 - 30.0, h));
+        let mut left = Flow::new(entry, G_POST, POST_BASE, Rect::new(ui::EDGE, top, split_x() - ui::EDGE - 30.0, h));
         left.row_gap = 20.0;
         left.pad_top = 6.0;
         left.margin = 30.0;
@@ -1094,10 +1094,10 @@ impl PostScreen {
         let items = self.bar(cx);
         let labels: Vec<(String, Icon, bool)> = items.iter().map(|b| self.bar_label(*b, cx)).collect();
         let bh = ui::ls(58.0).max(52.0);
-        let (x0, gap) = (60.0, 12.0);
+        let (x0, gap) = (ui::EDGE, 12.0);
         let mut rects = common::button_row(f.measure, &labels.iter().map(|(l, _, _)| (l.as_str(), true)).collect::<Vec<_>>(), x0, 30.0, bh, gap, None);
         // Too many for one row (long names, extra buttons): the widest give way.
-        let room = 1920.0 - x0 - 40.0 - gap * rects.len().saturating_sub(1) as f32;
+        let room = 1920.0 - x0 - ui::EDGE - gap * rects.len().saturating_sub(1) as f32;
         let widths = squeeze(&rects.iter().map(|r| r.w).collect::<Vec<_>>(), room, bh * 2.4);
         let mut x = x0;
         for (r, w) in rects.iter_mut().zip(widths) {

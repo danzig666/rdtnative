@@ -92,7 +92,7 @@ pub struct SubsScreen {
 impl SubsScreen {
     pub fn new(entry: EntryId) -> Self {
         let top = header_h();
-        let mut flow = Flow::new(entry, G_LIST, LIST_BASE, Rect::new(120.0, top, 1680.0, 1080.0 - top));
+        let mut flow = Flow::new(entry, G_LIST, LIST_BASE, Rect::new(ui::EDGE, top, 1920.0 - 2.0 * ui::EDGE, 1080.0 - top));
         flow.cols = 2;
         flow.gap = 30.0;
         flow.row_gap = 18.0;
@@ -307,7 +307,7 @@ impl Focusable<RdHost> for SubsScreen {
             seat: Seat::Remembered,
             reachable: AxisMask::BOTH,
             edge: [EdgeRule::Geometric; 4],
-            extent: Rect::new(80.0, 20.0, 1760.0, header_h() - 30.0),
+            extent: Rect::new(ui::EDGE, 20.0, 1920.0 - 2.0 * ui::EDGE, header_h() - 30.0),
             len: self.tabs(cx).len(),
             elem: ElemKind::Control,
         });
@@ -453,11 +453,11 @@ impl Screen<RdHost> for SubsScreen {
         self.flow.stops(f);
         // Header
         ui::header_band(p, Rect::new(0.0, 0.0, 1920.0, header_h()));
-        ui::text(p, "Subreddits", 80.0, 30.0, ui::sz(44), ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text(p, "Subreddits", ui::EDGE, 30.0, ui::sz(44), ui::WHITE, ui::ALIGN_LEFT, true);
         let tabs = self.tabs(cx);
         let labels: Vec<(String, Icon)> = tabs.iter().map(|t| self.tab_label(*t, cx)).collect();
         let bh = ui::ls(56.0).max(50.0);
-        let rects = common::button_row(f.measure, &labels.iter().map(|(l, _)| (l.as_str(), true)).collect::<Vec<_>>(), 0.0, 32.0, bh, 12.0, Some(1840.0));
+        let rects = common::button_row(f.measure, &labels.iter().map(|(l, _)| (l.as_str(), true)).collect::<Vec<_>>(), 0.0, 32.0, bh, 12.0, Some(1920.0 - ui::EDGE));
         for (i, (r, (l, icon))) in rects.iter().zip(labels.iter()).enumerate() {
             common::button(p, f.measure, *r, l, Some(*icon), focus == Some(TAB_BASE + i as u32), tabs[i] == self.tab, true);
             ui::stop(f, FocusKey { entry: self.entry, elem: TAB_BASE + i as u32 }, *r, Rect::new(0.0, 0.0, 1920.0, 1080.0));
@@ -493,7 +493,7 @@ const CARD_LINES: f32 = 6.0;
 impl InboxScreen {
     pub fn new(entry: EntryId) -> Self {
         let top = header_h();
-        let mut flow = Flow::new(entry, G_LIST, LIST_BASE, Rect::new(200.0, top, 1520.0, 1080.0 - top));
+        let mut flow = Flow::new(entry, G_LIST, LIST_BASE, Rect::new(ui::EDGE, top, 1920.0 - 2.0 * ui::EDGE, 1080.0 - top));
         flow.row_gap = 16.0;
         InboxScreen {
             entry,
@@ -601,7 +601,7 @@ impl Focusable<RdHost> for InboxScreen {
             seat: Seat::Remembered,
             reachable: AxisMask::BOTH,
             edge: [EdgeRule::Geometric; 4],
-            extent: Rect::new(80.0, 20.0, 1760.0, header_h() - 30.0),
+            extent: Rect::new(ui::EDGE, 20.0, 1920.0 - 2.0 * ui::EDGE, header_h() - 30.0),
             len: 1,
             elem: ElemKind::Control,
         });
@@ -714,9 +714,9 @@ impl Screen<RdHost> for InboxScreen {
         }
         self.flow.stops(f);
         ui::header_band(p, Rect::new(0.0, 0.0, 1920.0, header_h()));
-        ui::text(p, "Inbox", 200.0, 40.0, ui::sz(44), ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text(p, "Inbox", ui::EDGE, 40.0, ui::sz(44), ui::WHITE, ui::ALIGN_LEFT, true);
         let bh = ui::ls(56.0).max(50.0);
-        let r = common::button_row(f.measure, &[("Refresh", true)], 0.0, 40.0, bh, 12.0, Some(1720.0))[0];
+        let r = common::button_row(f.measure, &[("Refresh", true)], 0.0, 40.0, bh, 12.0, Some(1920.0 - ui::EDGE))[0];
         self.refresh_rect.set(r);
         common::button(p, f.measure, r, "Refresh", Some(Icon::Repeat), focus == Some(REFRESH), false, false);
         if st.inbox.loading && !st.messages.is_empty() {

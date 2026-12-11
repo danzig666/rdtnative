@@ -43,7 +43,7 @@ const BAR_BASE: u32 = 0x3000_0000;
 const NAV_BASE: u32 = 0x4000_0000;
 const CHOICE_BASE: u32 = ui::CHOICE_BASE;
 
-const LEFT: f32 = 80.0;
+const LEFT: f32 = ui::EDGE;
 const NAV_W: f32 = 440.0;
 const T_BACK: plx_machine::machine::TimerId = plx_machine::machine::TimerId(41);
 /// The preview pane asks for the focused post's comments once focus rests on it.

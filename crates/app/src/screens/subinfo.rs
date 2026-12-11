@@ -26,7 +26,7 @@ const RULE_BASE: u32 = 0x1000_0000;
 const SIDE_BASE: u32 = 0x2000_0000;
 const BAR_BASE: u32 = 0x3000_0000;
 
-const LEFT: f32 = 80.0;
+const LEFT: f32 = ui::EDGE;
 /// The rules column's width; the description and sidebar take the rest.
 const RULES_W: f32 = 760.0;
 const GAP: f32 = 50.0;

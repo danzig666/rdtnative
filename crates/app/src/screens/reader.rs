@@ -20,8 +20,8 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 const G: GroupId = GroupId(1);
-const X0: f32 = 96.0;
-const W: f32 = 1728.0;
+const X0: f32 = ui::EDGE;
+const W: f32 = 1920.0 - 2.0 * ui::EDGE;
 const TOP: f32 = 124.0;
 const QR: Rect = Rect::new(735.0, 300.0, 450.0, 450.0);
 /// Rows of the links list on screen at once.

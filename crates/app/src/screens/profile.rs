@@ -25,7 +25,7 @@ const G_LIST: GroupId = GroupId(2);
 const LIST_BASE: u32 = 0x1000_0000;
 const BAR_BASE: u32 = 0x3000_0000;
 
-const LEFT: f32 = 160.0;
+const LEFT: f32 = ui::EDGE;
 const PAD: f32 = 18.0;
 const FULL: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
 /// A comment's text is cut after this many lines (OK opens it whole, in its thread).
