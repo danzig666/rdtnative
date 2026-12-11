@@ -120,7 +120,8 @@ pub fn height(c: &CItem, w: f32) -> f32 {
             if *collapsed {
                 return head + 2.0 * 7.0;
             }
-            let laid = richtext::cached(&laid_key(name, body), body, w - x - 34.0, ui::csz(25));
+            let text = shown_text(body);
+            let laid = richtext::cached(&laid_key(name, &text), &text, w - x - 34.0, ui::csz(25));
             let pics = comment_pictures(body).len() as f32;
             7.0 + head + 2.0 + laid.h + pics * (COMMENT_PIC_H + 10.0) + 9.0
         }
@@ -197,6 +198,28 @@ pub fn follow_links(thread: &str, post_id: &str, name: &str, body: &str, fx: &mu
             true
         }
     }
+}
+
+/// A comment's text as shown: without the addresses of the pictures shown under it.
+pub fn shown_text(body: &str) -> std::borrow::Cow<'_, str> {
+    let pics = comment_pictures(body);
+    if pics.is_empty() {
+        return std::borrow::Cow::Borrowed(body);
+    }
+    let mut out = body.to_string();
+    for (u, t) in rd_core::markdown::links(&rd_core::markdown::parse(body)) {
+        if !pics.contains(&rd_core::media::unwrap_media_url(&u)) {
+            continue;
+        }
+        // The text keeps "&amp;" where the parsed address has "&".
+        for raw in [u.replace('&', "&amp;"), u.clone()] {
+            for whole in [format!("[{t}]({raw})"), format!("<{raw}>"), raw.clone()] {
+                out = out.replace(&whole, "");
+            }
+            out = out.replace(&format!("[{t}]()"), "");
+        }
+    }
+    std::borrow::Cow::Owned(out.trim().to_string())
 }
 
 /// Pictures a comment links to (Reddit and Imgur uploads), at most two: shown under its text.
@@ -315,7 +338,8 @@ pub fn draw(p: Painter, m: &dyn plx_machine::machine::Measure, prefs: &Prefs, c:
             ui::text_cut(p, m, &meta.join("  \u{b7}  "), hx + 6.0, y, card.x + card.w - hx - 20.0, ms, col, ui::ALIGN_LEFT, false);
             if !*collapsed {
                 // The same width `height` laid it out at.
-                let laid = richtext::cached(&laid_key(name, body), body, r.x + r.w - x - 34.0, ui::csz(25));
+                let text = shown_text(body);
+                let laid = richtext::cached(&laid_key(name, &text), &text, r.x + r.w - x - 34.0, ui::csz(25));
                 let ty = y + ms as f32 * ui::LH + 2.0;
                 richtext::draw(p, &laid, x, ty, look.clip, [0.93, 0.93, 0.95, 1.0], look.revealed);
                 // Pictures linked in the comment, under its text.
@@ -359,5 +383,13 @@ mod tests {
             vec!["https://example.com/story".to_string(), "https://www.reddit.com/r/rust/comments/abc123/title/".to_string(), "https://www.reddit.com/r/pics".to_string()]
         );
         assert!(comment_links("no links here").is_empty());
+    }
+
+    #[test]
+    fn shown_pictures_lose_their_address() {
+        let pic = "https://preview.redd.it/ubu35ooz9z6i1.png?width=997&amp;format=png&amp;auto=webp&amp;s=195249";
+        assert_eq!(super::shown_text(&format!("{pic}\n\nAlso, new sweatshirts")), "Also, new sweatshirts");
+        assert_eq!(super::shown_text("Look [here](https://i.redd.it/abc.jpg) now"), "Look  now");
+        assert_eq!(super::shown_text("https://example.com/page stays"), "https://example.com/page stays");
     }
 }
