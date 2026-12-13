@@ -1,6 +1,6 @@
 //! Reddit's rate-limit headers (`x-ratelimit-used`, `-remaining`, `-reset`) and the budget that
 //! decides what may still be sent: user actions always, page loads while some budget is left,
-//! prefetch and images only while plenty is left (PLAN.md §2).
+//! prefetch and images only while plenty is left.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RateLimit {

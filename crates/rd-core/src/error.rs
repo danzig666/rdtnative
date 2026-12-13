@@ -1,4 +1,4 @@
-//! Errors the UI turns into plain-language screens (see PLAN.md §2, "Errors to show clearly").
+//! Errors the UI turns into plain-language screens.
 
 use std::fmt;
 
