@@ -1,14 +1,14 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/rd-core", "crates/rd-phone", "crates/rd-spike", "crates/app", "xtask",
+    "crates/rd-core", "crates/rd-phone", "crates/app", "xtask",
     # plx-native UI core (GPL-3.0-or-later), vendored via ytnative from github.com/GLinnik21/plx-native @ 31e6f24
     "vendor/plx/rust-modules/base", "vendor/plx/rust-modules/machine", "vendor/plx/rust-modules/gfx",
     "vendor/plx/rust-modules/platform", "vendor/plx/rust-modules/ui",
 ]
 # `cargo test` / `cargo build` without -p: the host-buildable crates (the app needs the TV target
 # or the Windows simulator).
-default-members = ["crates/rd-core", "crates/rd-phone", "crates/rd-spike", "xtask"]
+default-members = ["crates/rd-core", "crates/rd-phone", "xtask"]
 
 [workspace.package]
 version = "0.2.5"

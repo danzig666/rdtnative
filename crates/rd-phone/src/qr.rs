@@ -1,5 +1,4 @@
-//! QR code of the form's URL: a module matrix the TV draws with GL (like RustCouch's `draw_qr`),
-//! and a text rendering for terminals (the spike).
+//! QR code of the form's URL: a module matrix the TV draws with GL (like RustCouch's `draw_qr`).
 
 /// Modules per side and dark flags, row by row (no quiet zone; draw 4 light modules around it).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,31 +28,6 @@ impl Qr {
         let m = (side / modules).max(1);
         (m, m * modules)
     }
-
-    /// Two module rows per text line with half blocks; dark modules print as the terminal's
-    /// background, so it scans on a dark terminal (light quiet zone included).
-    pub fn to_terminal(&self) -> String {
-        let n = self.width + 2 * QUIET_ZONE;
-        let light = |x: usize, y: usize| -> bool {
-            let (x, y) = (x as isize - QUIET_ZONE as isize, y as isize - QUIET_ZONE as isize);
-            !(x >= 0 && y >= 0 && self.is_dark(x as usize, y as usize))
-        };
-        let mut out = String::new();
-        for y in (0..n).step_by(2) {
-            for x in 0..n {
-                let top = light(x, y);
-                let bottom = y + 1 < n && light(x, y + 1);
-                out.push(match (top, bottom) {
-                    (true, true) => '█',
-                    (true, false) => '▀',
-                    (false, true) => '▄',
-                    (false, false) => ' ',
-                });
-            }
-            out.push('\n');
-        }
-        out
-    }
 }
 
 #[cfg(test)]
@@ -70,8 +44,5 @@ mod tests {
         let (m, total) = q.fit(400);
         assert_eq!(total, m * (q.width as u32 + 8));
         assert!(total <= 400);
-        let t = q.to_terminal();
-        assert_eq!(t.lines().count(), (q.width + 8).div_ceil(2));
-        assert!(t.lines().all(|l| l.chars().count() == q.width + 8));
     }
 }

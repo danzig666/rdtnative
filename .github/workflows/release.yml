@@ -45,7 +45,7 @@ jobs:
             exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
-      - name: Tests (rd-core, rd-phone, rd-spike, xtask)
+      - name: Tests (rd-core, rd-phone, xtask)
         run: cargo test
       - name: Cross-build (stub-only link) + DT_NEEDED check + IPK
         run: cargo xtask ipk

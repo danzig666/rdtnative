@@ -9,7 +9,7 @@
 //! entered values and a message under each wrong field. Plain HTTP on the local network (a TV app
 //! has no certificate a phone would trust), so it is meant for a home network you trust.
 //!
-//! std only (one thread, no async runtime), so the TV app, the simulator and the spike share it.
+//! std only (one thread, no async runtime), so the TV app and the simulator share it.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};

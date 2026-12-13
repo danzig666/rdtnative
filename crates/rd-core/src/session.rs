@@ -17,7 +17,7 @@ const EXPIRY_SKEW: u64 = 120;
 /// session counts its sign-in as gone.
 const UNAUTHORIZED_LIMIT: u32 = 3;
 
-/// What is stored per account on disk (the TV keeps one per account; the spike keeps one file).
+/// What is stored per account on disk (the TV keeps one per account).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Saved {
     pub client_id: String,

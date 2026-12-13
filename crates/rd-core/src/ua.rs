@@ -2,7 +2,7 @@
 
 pub const APP_ID: &str = "io.github.danzig666.rdtnative";
 
-/// `platform` is "webos" on the TV, "linux"/"windows" for the spike and simulator.
+/// `platform` is "webos" on the TV, "linux"/"windows" for the simulator.
 pub fn user_agent(platform: &str, username: Option<&str>) -> String {
     let v = env!("CARGO_PKG_VERSION");
     match username {

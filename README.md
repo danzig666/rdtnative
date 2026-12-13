@@ -151,7 +151,7 @@ Requirements: Rust stable, `rustup target add armv7-unknown-linux-gnueabi`, and
 `python -m pip install ziglang==0.13.0`.
 
 ```bash
-cargo test                       # rd-core, rd-phone, rd-spike, xtask
+cargo test                       # rd-core, rd-phone, xtask
 cargo xtask build                # cross-build for the TV (+ DT_NEEDED check)
 cargo xtask ipk                  # target/ipk/io.github.danzig666.rdtnative_<ver>_arm.ipk
 cargo xtask install              # install on a rooted TV over SSH (see docs/debugging.md)
@@ -176,7 +176,6 @@ On a headless Linux machine, run it under `Xvfb :99` with `DISPLAY=:99`.
 
 - `crates/rd-core`: the Reddit API (OAuth, session, rate limits, posts, comment trees). Pure Rust.
 - `crates/rd-phone`: the one-time "enter on phone" LAN form and QR code.
-- `crates/rd-spike`: Phase 0 CLI for trying the API on a PC or the TV ([docs/phase0.md](docs/phase0.md)).
 - `crates/app`: the TV app (plx UI core, SDL2, GLES2).
 - `vendor/plx`, `xtask`, `ci`, `tools`: from ytnative.
 

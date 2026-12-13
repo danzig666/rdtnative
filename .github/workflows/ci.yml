@@ -27,10 +27,10 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Core tests (rd-core, rd-phone, rd-spike, xtask)
+      - name: Core tests (rd-core, rd-phone, xtask)
         run: cargo test
       - name: Clippy (our crates)
-        run: cargo clippy -p rd-core -p rd-phone -p rd-spike --all-targets -- -D warnings
+        run: cargo clippy -p rd-core -p rd-phone --all-targets -- -D warnings
 
   # The Linux simulator needs SDL2/SDL2_ttf/GL dev packages; apt on hosted runners can take
   # minutes, so it runs beside the core tests instead of in front of them.
@@ -75,15 +75,8 @@ jobs:
         run: cargo xtask ipk
       - name: Crash symbolizer self-test
         run: cargo xtask crash --selftest
-      - name: rd-spike for the TV
-        run: tools/build-tv.sh -p rd-spike
       - uses: actions/upload-artifact@v4
         with:
           name: rdtnative-ci-ipk
           path: target/ipk/*.ipk
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        with:
-          name: rd-spike-armv7
-          path: target/armv7-unknown-linux-gnueabi/release/rd-spike
           retention-days: 14

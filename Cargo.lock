@@ -1687,16 +1687,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rd-spike"
-version = "0.2.5"
-dependencies = [
- "anyhow",
- "rd-core",
- "rd-phone",
- "serde_json",
-]
-
-[[package]]
 name = "rdtnative-app"
 version = "0.2.5"
 dependencies = [
