@@ -566,6 +566,8 @@ pub struct Store {
     pub toast_len: u32,
     /// Bumped when the app comes back from the background (screens check what went stale).
     pub resume_gen: u32,
+    /// The last "Next new comment" asked for: a count, the thread and the comment to go on from.
+    pub next_new: (u32, String, String),
     /// The post hidden last, while Yellow can still undo it.
     pub hidden: Option<HiddenPost>,
     /// Reddit refused the sign-in: Sign in opens once the user is on a page they browse.
@@ -617,6 +619,7 @@ impl Store {
             incoming: Incoming::default(),
             toast_len: TOAST_MS,
             resume_gen: 0,
+            next_new: Default::default(),
             hidden: None,
             signin_lost: false,
         }

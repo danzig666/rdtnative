@@ -503,6 +503,7 @@ All comments	Összes hozzászólás	Alle Kommentare	Todos los comentarios	Tous l
 Use as default	Legyen ez az alapértelmezett	Als Standard verwenden	Usar como predeterminado	Utiliser par défaut	Сделать по умолчанию
 Posts now open with comments sorted by {}	A bejegyzések hozzászólásai mostantól így rendezve nyílnak: {}	Kommentare öffnen jetzt sortiert nach: {}	Ahora los comentarios se abren ordenados por: {}	Les commentaires s'ouvrent désormais triés par : {}	Теперь комментарии открываются с сортировкой: {}
 No new comments	Nincs új hozzászólás	Keine neuen Kommentare	No hay comentarios nuevos	Aucun nouveau commentaire	Новых комментариев нет
+Next new comment	Következő új hozzászólás	Nächster neuer Kommentar	Siguiente comentario nuevo	Nouveau commentaire suivant	Следующий новый комментарий
 NEW	ÚJ	NEU	NUEVO	NOUVEAU	НОВЫЙ
 updating…	frissítés…	wird aktualisiert…	actualizando…	mise à jour…	обновление…
 couldn't update	nem sikerült frissíteni	Aktualisierung fehlgeschlagen	no se pudo actualizar	mise à jour impossible	не удалось обновить
@@ -717,7 +718,6 @@ Try other words, or another sort.	Próbálj más szavakat vagy más rendezést.	
 Couldn't load more · press Down to try again	Nem sikerült többet betölteni · a Le gomb újrapróbálja	Weitere konnten nicht geladen werden · Runter versucht es erneut	No se pudo cargar más · pulsa Abajo para reintentar	Impossible de charger la suite · Bas pour réessayer	Не удалось загрузить ещё · нажмите «Вниз», чтобы повторить
 Updated {} ago	Frissítve {} ezelőtt	Vor {} aktualisiert	Actualizado hace {}	Mis à jour il y a {}	Обновлено {} назад
 This post has no picture or video the TV can show. Scan the code to open the post on a phone.	Ennek a bejegyzésnek nincs olyan képe vagy videója, amelyet a TV meg tud jeleníteni. Olvasd be a kódot, hogy telefonon nyisd meg.	Dieser Beitrag hat kein Bild und kein Video, das der Fernseher zeigen kann. Scanne den Code, um ihn auf dem Handy zu öffnen.	Esta publicación no tiene imagen ni vídeo que el televisor pueda mostrar. Escanea el código para abrirla en el móvil.	Cette publication n'a ni image ni vidéo que le téléviseur puisse afficher. Scannez le code pour l'ouvrir sur un téléphone.	В этом посте нет картинки или видео, которые может показать телевизор. Отсканируйте код, чтобы открыть пост на телефоне.
-◀◀ ▶▶ new comments	◀◀ ▶▶ új hozzászólások	◀◀ ▶▶ neue Kommentare	◀◀ ▶▶ comentarios nuevos	◀◀ ▶▶ nouveaux commentaires	◀◀ ▶▶ новые комментарии
 The phone link expired	A telefonos hivatkozás lejárt	Der Handy-Link ist abgelaufen	El enlace del teléfono ha caducado	Le lien du téléphone a expiré	Ссылка для телефона истекла
 Reply sent	Válasz elküldve	Antwort gesendet	Respuesta enviada	Réponse envoyée	Ответ отправлен
 You have reached the end	Elérted a végét	Du bist am Ende angekommen	Has llegado al final	Vous êtes arrivé à la fin	Вы дошли до конца

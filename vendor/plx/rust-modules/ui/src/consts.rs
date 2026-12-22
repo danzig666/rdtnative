@@ -240,6 +240,10 @@ pub const WCODE_EXIT: c_uint = 505;
 /// retired pair.
 pub const WCODE_CH_UP_KEY: c_uint = 300;
 pub const WCODE_CH_DOWN_KEY: c_uint = 301;
+// rdtnative: the rocker as a Magic Remote on webOS with SDL 2.0.14 really sends it (sym 0),
+// measured 2026-12-22 in the app's own key log: evdev 402/403 -> 480/481, beside BACK's 482.
+pub const WCODE_CH_UP: c_uint = 480;
+pub const WCODE_CH_DOWN: c_uint = 481;
 
 /// OK/confirm press — RETURN, keypad ENTER, or the remote's SELECT. The ONE OK predicate
 /// (app.rs + the login/profiles screens all route through it).
@@ -431,10 +435,10 @@ mod canonical_input_tests {
 /// [`is_bound`] is the predicate that answers that question.
 #[inline]
 pub fn page_dir(sym: c_uint, wcode: c_uint) -> Option<c_int> {
-    if sym == SDLK_PAGEUP || wcode == WCODE_CH_UP_KEY {
+    if sym == SDLK_PAGEUP || wcode == WCODE_CH_UP_KEY || wcode == WCODE_CH_UP {
         return Some(-1);
     }
-    if sym == SDLK_PAGEDOWN || wcode == WCODE_CH_DOWN_KEY {
+    if sym == SDLK_PAGEDOWN || wcode == WCODE_CH_DOWN_KEY || wcode == WCODE_CH_DOWN {
         return Some(1);
     }
     None
@@ -533,6 +537,7 @@ mod tests {
         assert_eq!(page_dir(SDLK_PAGEDOWN, 0), Some(1));
         assert_eq!(page_dir(0, WCODE_CH_UP_KEY), Some(-1)); // evdev 402/403, the real rocker
         assert_eq!(page_dir(0, WCODE_CH_DOWN_KEY), Some(1));
+        assert_eq!((page_dir(0, 480), page_dir(0, 481)), (Some(-1), Some(1)));
         assert_eq!(page_dir(SDLK_UP, 0), None, "the D-pad is not the pager");
         assert_eq!(page_dir(0, WCODE_FASTFORWARD), None);
     }

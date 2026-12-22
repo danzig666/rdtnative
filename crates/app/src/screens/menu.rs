@@ -34,6 +34,7 @@ enum Act {
     FilterSub(String),
     Subscribe(String, bool),
     Toggle(String, String),
+    NextNew(String, String),
     Reply(String, String),
     SetPref(&'static str, String),
     Adult,
@@ -157,10 +158,13 @@ impl MenuScreen {
                 }
             }
             // `post` is the thread's key: the post's, or a comment link's.
-            MenuKind::Comment(post, name) => {
+            MenuKind::Comment(post, name, new) => {
                 if let Some(c) = st.thread(post).and_then(|t| find(&t.tree, name)) {
                     let post_id = crate::store::split_thread_key(post).0;
                     title = format!("u/{}", c.author);
+                    if *new {
+                        rows.push((Row::new("Next new comment").icon(Icon::Bell), Act::NextNew(post.clone(), c.name.clone())));
+                    }
                     rows.push((Row::new(if c.likes == Some(true) { "Remove upvote" } else { "Upvote" }).icon(Icon::ThumbUp), Act::Vote(c.name.clone(), if c.likes == Some(true) { 0 } else { 1 })));
                     rows.push((Row::new(if c.likes == Some(false) { "Remove downvote" } else { "Downvote" }).icon(Icon::ThumbDown), Act::Vote(c.name.clone(), if c.likes == Some(false) { 0 } else { -1 })));
                     if signed {
@@ -397,6 +401,10 @@ impl MenuScreen {
             Act::Subscribe(sub, on) => {
                 close(fx);
                 fx.push(Fx::App(RdFx::Subscribe { sub, on }));
+            }
+            Act::NextNew(post, name) => {
+                close(fx);
+                fx.push(Fx::App(RdFx::NextNew { post, name }));
             }
             Act::Toggle(post, name) => {
                 close(fx);

@@ -5,8 +5,9 @@
 //! comment's menu, and the colour buttons vote and save. "Load more" rows fetch in place.
 //!
 //! A comment link opens that comment's own thread, focused on it ("All comments" swaps in the
-//! whole one). Comments written since the last visit are marked new: CH▼ (⏩, N on a keyboard)
-//! jumps to the next one, CH▲ (⏪, P) to the one before. Live mode, on by itself for a young
+//! whole one). Comments written since the last visit are marked new: the
+//! bar's "N new" and a comment's hold menu go to the next one (also ⏩ / ⏪, N / P on a keyboard).
+//! CH▲ / CH▼ go between top-level comments. Live mode, on by itself for a young
 //! match or game thread, sorts by new and polls, merging what arrives without moving what is
 //! being read.
 
@@ -107,6 +108,8 @@ pub struct PostScreen {
     bar_last: RefCell<Vec<Bar>>,
     choice: Option<ChoiceBox>,
     focus_req: Cell<Option<u32>>,
+    /// The store's `next_new` count last looked at.
+    next_new: u32,
     /// Comments whose spoilers were revealed.
     revealed: RefCell<HashSet<String>>,
     initial_focus_done: Cell<bool>,
@@ -231,6 +234,7 @@ impl PostScreen {
             bar_last: Default::default(),
             choice: None,
             focus_req: Cell::new(None),
+            next_new: 0,
             revealed: Default::default(),
             initial_focus_done: Cell::new(false),
             landed: Cell::new(false),
@@ -472,7 +476,7 @@ impl PostScreen {
             Bar::AllComments => fx.push(Fx::Nav(NavOp::Replace(RdArg::Post { id: self.id.clone(), comment: None }))),
             Bar::Sort => self.open_sort(i, cx),
             Bar::Live => self.set_live(!self.live.on, cx, fx),
-            Bar::New => self.jump_new(true, cx, fx),
+            Bar::New => self.jump_new(true, None, fx),
             Bar::Links => fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Links(self.id.clone(), String::new()))))),
             Bar::Refresh => fx.push(Fx::App(RdFx::LoadThread { id: self.key.clone(), sort: None, reload: true })),
             // The start page as it was left, under the pages opened since.
@@ -618,10 +622,9 @@ impl PostScreen {
         e.and_then(|e| self.right.index(e))
     }
 
-    /// Focus the next new comment (or the one before), round the ends.
-    fn jump_new(&self, forward: bool, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
+    /// Focus the next new comment after row `at` (or the one before it), round the ends.
+    fn jump_new(&self, forward: bool, at: Option<usize>, fx: &mut Effects<'_, RdHost>) {
         let flags: Vec<bool> = self.rows.borrow().iter().map(|r| matches!(r, CItem::Comment { new: true, .. })).collect();
-        let at = cx.focus.current.filter(|k| k.entry == self.entry).and_then(|k| self.right.index(k.elem));
         match next_flagged(&flags, at, forward) {
             Some(j) => {
                 self.right.reveal(j);
@@ -770,7 +773,7 @@ impl Machine<RdHost> for PostScreen {
         if let Some(e) = common::press_hold(ev, cx) {
             if let Some(i) = self.right.index(e) {
                 if let Some(CItem::Comment { name, .. }) = self.comment_at(i) {
-                    fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Comment(self.key.clone(), name)))));
+                    fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Comment(self.key.clone(), name, self.new_count() > 0)))));
                 }
             } else if self.left.index(e).is_some() {
                 fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Post(self.id.clone())))));
@@ -812,7 +815,7 @@ impl Machine<RdHost> for PostScreen {
         }
         if self.choice.is_none() {
             if let Some(forward) = new_comment_key(ev) {
-                self.jump_new(forward, cx, fx);
+                self.jump_new(forward, self.reading(cx), fx);
                 return Handled::Yes;
             }
             if let Some(forward) = ctree::thread_key(ev) {
@@ -866,6 +869,14 @@ impl Machine<RdHost> for PostScreen {
             ScreenEvent::Tick(t) => {
                 self.note_seen(cx, fx);
                 self.tick_live(t.ms, cx, fx);
+                let (n, post, name) = &cx.views.store.next_new;
+                if *n != self.next_new {
+                    self.next_new = *n;
+                    if *post == self.key {
+                        let at = self.rows.borrow().iter().position(|r| matches!(r, CItem::Comment { name: c, .. } if c == name));
+                        self.jump_new(true, at, fx);
+                    }
+                }
             }
             ScreenEvent::Uncover => {
                 // Signing in or out meanwhile (from this page, or a lost sign-in) dropped the
@@ -1380,12 +1391,8 @@ impl Screen<RdHost> for PostScreen {
         if self.live.on {
             self.draw_live(f);
         }
-        // With new comments, CH▲ / CH▼ jump between them.
-        let new = self.new_count() > 0;
-        let hints = |base: &[common::Hint]| if new { common::with_hint(base, common::NEW_COMMENTS_HINT) } else { base.to_vec() };
         match focus {
             Some(e) if self.right.index(e).is_some() => {
-                let base = hints(common::COMMENT_HINTS);
                 let at = self.right.index(e).and_then(|i| self.comment_at(i));
                 let spoiler = matches!(&at, Some(CItem::Comment { name, body, collapsed: false, .. }) if body.contains(">!") && !self.revealed.borrow().contains(name));
                 let ok = match at.map(|c| ctree::ok_action(&c, &self.id)) {
@@ -1395,10 +1402,10 @@ impl Screen<RdHost> for PostScreen {
                     Some(ctree::Ok::List) => Some("OK lists the links"),
                     _ => None,
                 };
-                let base = ok.map_or(base.clone(), |t| common::with_hint(&base, (None, t)));
+                let base = ok.map_or(common::COMMENT_HINTS.to_vec(), |t| common::with_hint(common::COMMENT_HINTS, (None, t)));
                 common::key_hints(f.painter, f.measure, cx, 1080.0, &base)
             }
-            Some(e) if self.left.index(e).is_some() => common::key_hints(f.painter, f.measure, cx, 1080.0, &hints(common::POST_HINTS)),
+            Some(e) if self.left.index(e).is_some() => common::key_hints(f.painter, f.measure, cx, 1080.0, common::POST_HINTS),
             _ => {}
         }
         self.draw_bar(f);

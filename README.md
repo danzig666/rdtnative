@@ -56,7 +56,7 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   to the next thread, CH▲ / CH▼ between top-level comments. OK on a comment shows its pictures full screen or follows its link (Reddit
   posts, comments, subreddits and users in the app, web pages in reader mode or the TV's
   browser), lists them when there are several, and collapses a comment without any. Links to a comment open on that comment. Comments new since your last visit are
-  marked (◀◀ / ▶▶ jump between them), and **Live mode** keeps match and game threads updating.
+  marked (hold OK on a comment for the next one), and **Live mode** keeps match and game threads updating.
 - **Lean back:** a **slideshow** or a **video channel** of any feed (the Play button): pictures
   change every few seconds, videos play to the end. An optional **idle screen** shows pictures
   from a subreddit you choose. The TV's screensaver stays away while they play.
@@ -90,7 +90,6 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
 | Yellow | Save; right after Hide, undo it |
 | Blue | Open the comments |
 | CH▲ / CH▼ | In comments: the previous / next top-level comment |
-| ◀◀ / ▶▶ | In comments: the previous / next new comment |
 | Pointer | Hover and click; push against the top or bottom edge to scroll |
 
 A line at the bottom of the screen shows what the colour buttons do on each page.

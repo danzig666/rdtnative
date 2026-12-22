@@ -1051,7 +1051,7 @@ impl Machine<RdHost> for FeedScreen {
             if let Some(i) = self.pv.index(e) {
                 let id = self.preview_post(cx).map(|it| it.post.id.clone());
                 match (id, i.checked_sub(1).and_then(|r| self.pv_rows.borrow().get(r).cloned())) {
-                    (Some(id), Some(CItem::Comment { name, .. })) => fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Comment(id, name))))),
+                    (Some(id), Some(CItem::Comment { name, .. })) => fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Comment(id, name, false))))),
                     (Some(id), None) if i == 0 => fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Post(id))))),
                     _ => {}
                 }

@@ -196,7 +196,7 @@ impl SettingsScreen {
                     ("Yellow", "Save \u{b7} on a comment: the comment \u{b7} right after Hide: undo"),
                     ("Blue", "Comments \u{b7} on a post: post \u{2194} comments"),
                     ("In comments: Left / Right", "Parent comment / next thread"),
-                    ("In comments: CH\u{25B2} / CH\u{25BC}", "Previous / next new comment (also \u{25C0}\u{25C0} / \u{25B6}\u{25B6})"),
+                    ("In comments: CH\u{25B2} / CH\u{25BC}", "Previous / next top-level comment \u{b7} new ones: hold OK"),
                     ("In pictures: OK", "Zoom in \u{b7} arrows move \u{b7} BACK zooms out"),
                     ("In videos", "Down: speed, quality, loop \u{b7} \u{25C0}\u{25C0} / \u{25B6}\u{25B6} 30 s \u{b7} play, pause and stop keys"),
                     ("Slideshow", "Left / Right: previous / next \u{b7} OK pauses \u{b7} Up: sound"),

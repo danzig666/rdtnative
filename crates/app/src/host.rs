@@ -46,8 +46,8 @@ pub enum Typing {
 pub enum MenuKind {
     /// Actions on a post.
     Post(String),
-    /// Actions on a comment of post `0`.
-    Comment(String, String),
+    /// Actions on a comment (`1`) of post `0`; `2`: its page has new comments to go to.
+    Comment(String, String, bool),
     /// Sort of a feed.
     Sort(FeedKey),
     /// Time range of a feed.
@@ -214,6 +214,8 @@ pub enum RdFx {
     MoreComments { post: String, more_id: String },
     /// Open or close a comment thread (`post` is the thread key).
     ToggleComment { post: String, name: String },
+    /// The post's page goes to the first new comment after `name` (`post` is the thread key).
+    NextNew { post: String, name: String },
     /// The user saw a post's whole thread, loaded at `at` (Unix seconds), with `comments`.
     MarkSeen { id: String, at: i64, comments: i64 },
     /// Resolve an Imgur page of a post through Imgur's API.
@@ -331,7 +333,7 @@ fn post_of(arg: &RdArg) -> Option<&str> {
     match arg {
         RdArg::Post { id, .. } | RdArg::PostComments { id } | RdArg::Viewer { id, .. } | RdArg::Pictures { post: id, .. } => Some(id),
         // Comment menus carry a thread key ("post" or "post/comment").
-        RdArg::Menu(MenuKind::Post(id) | MenuKind::Comment(id, _) | MenuKind::Links(id, _)) => Some(store::split_thread_key(id).0),
+        RdArg::Menu(MenuKind::Post(id) | MenuKind::Comment(id, ..) | MenuKind::Links(id, _)) => Some(store::split_thread_key(id).0),
         _ => None,
     }
 }
@@ -2531,6 +2533,7 @@ impl Rig<RdHost> for AppRig {
                 }
             }
             RdFx::MoreComments { post, more_id } => self.more_comments(from, post, more_id),
+            RdFx::NextNew { post, name } => self.store.next_new = (self.store.next_new.0.wrapping_add(1), post, name),
             RdFx::ToggleComment { post, name } => {
                 if let Some(st) = self.store.threads.get_mut(&post) {
                     if !st.toggled.remove(&name) {
