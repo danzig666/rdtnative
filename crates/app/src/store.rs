@@ -472,6 +472,44 @@ pub fn sort_slot(feed: &Feed) -> Option<String> {
     }
 }
 
+/// Changes shown at once and still on their way to Reddit, by what they change. Quick presses
+/// overlap: only when the last one is back is the state put to what Reddit took last.
+#[derive(Default)]
+pub struct Flights {
+    seq: u32,
+    open: HashMap<String, Flight>,
+}
+
+struct Flight {
+    n: u32,
+    /// What Reddit has, and which change said so.
+    has: Option<bool>,
+    by: u32,
+}
+
+impl Flights {
+    /// A change of `key` starts; `before` is what shows now. Returns its number for [`Self::end`].
+    pub fn begin(&mut self, key: &str, before: Option<bool>) -> u32 {
+        self.seq += 1;
+        self.open.entry(key.to_string()).or_insert(Flight { n: 0, has: before, by: 0 }).n += 1;
+        self.seq
+    }
+
+    /// Change `seq` is back; `took`: the state Reddit took (`None`: it failed). The state to show,
+    /// once none is on its way.
+    pub fn end(&mut self, key: &str, seq: u32, took: Option<Option<bool>>) -> Option<Option<bool>> {
+        let f = self.open.get_mut(key)?;
+        if let Some(t) = took.filter(|_| seq > f.by) {
+            (f.has, f.by) = (t, seq);
+        }
+        f.n -= 1;
+        if f.n > 0 {
+            return None;
+        }
+        self.open.remove(key).map(|f| f.has)
+    }
+}
+
 pub struct Store {
     pub saved: Option<Saved>,
     pub draft: Draft,
@@ -493,6 +531,8 @@ pub struct Store {
     pub about: HashMap<String, SubAbout>,
     /// The signed-in user's subscriptions.
     pub subs_mine: SubList,
+    /// Votes and saves on their way to Reddit.
+    pub flights: Flights,
     pub subs_popular: SubList,
     pub subs_search: (String, SubList),
     pub multis: MultiList,
@@ -554,6 +594,7 @@ impl Store {
             threads: HashMap::new(),
             about: HashMap::new(),
             subs_mine: SubList::default(),
+            flights: Flights::default(),
             subs_popular: SubList::default(),
             subs_search: (String::new(), SubList::default()),
             multis: MultiList::default(),
@@ -815,6 +856,27 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overlapping_votes_end_at_what_reddit_has() {
+        let (up, down) = (Some(true), Some(false));
+        let run = |first: bool, second: bool, swap: bool| {
+            let mut f = Flights::default();
+            let (a, b) = (f.begin("v", None), f.begin("v", up));
+            let mut ends = [(a, first.then_some(up)), (b, second.then_some(down))];
+            if swap {
+                ends.reverse();
+            }
+            assert_eq!(f.end("v", ends[0].0, ends[0].1), None);
+            f.end("v", ends[1].0, ends[1].1).unwrap()
+        };
+        for swap in [false, true] {
+            assert_eq!(run(false, false, swap), None);
+            assert_eq!(run(true, false, swap), up);
+            assert_eq!(run(false, true, swap), down);
+            assert_eq!(run(true, true, swap), down);
+        }
+    }
 
     #[test]
     fn draft_shows_defaults_as_empty() {

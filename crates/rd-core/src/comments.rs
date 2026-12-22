@@ -17,6 +17,8 @@ pub struct Comment {
     pub author: String,
     /// Markdown.
     pub body: String,
+    /// The pictures, GIFs and emotes uploaded into it.
+    pub embeds: Vec<crate::media::Inline>,
     pub score: i64,
     pub score_hidden: bool,
     pub created_utc: i64,
@@ -91,12 +93,14 @@ fn parse_thing(t: &Value) -> Option<Node> {
 
 /// A t1's data.
 fn parse_comment(d: &Value) -> Comment {
+    let (body, embeds) = crate::media::resolve_embeds(&s(d, "body"), &d["media_metadata"]);
     Comment {
         id: s(d, "id"),
         name: s(d, "name"),
         parent_id: s(d, "parent_id"),
         author: s(d, "author"),
-        body: crate::media::resolve_embeds(&s(d, "body"), &d["media_metadata"]),
+        body,
+        embeds,
         score: i(d, "score"),
         score_hidden: b(d, "score_hidden"),
         created_utc: i(d, "created_utc"),

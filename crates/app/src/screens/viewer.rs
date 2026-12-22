@@ -16,7 +16,7 @@ use plx_ui::frame::Budget;
 use plx_ui::qr::QrCode;
 use plx_ui::screen::{AxisMask, At, Dir, DrawFrame, EdgeRule, ElemKind, Focusable, GroupKind, GroupSpec, Placed, RenderStrategy, Screen, ScreenArg, Seat, Step};
 use plx_ui::{Painter, Rect};
-use rd_core::media::{Item, Media, Pic};
+use rd_core::media::{Inline, Item, Media, Pic};
 use std::borrow::Cow;
 
 const G: GroupId = GroupId(1);
@@ -28,6 +28,8 @@ const NEXT: u32 = 3;
 #[derive(Clone, Debug)]
 enum Page {
     Pic(Pic, Option<String>),
+    /// A moving GIF; its MP4 plays instead when the file cannot be shown moving.
+    Gif { gif: String, still: String, mp4: Option<String> },
     /// A clip: its poster, the stream the TV plays (`None`: not playable here) and the link a
     /// phone opens.
     Clip { poster: Option<Pic>, play: Option<String>, url: String, caption: Option<String>, gif: bool },
@@ -62,12 +64,16 @@ fn pages(it: &PostItem, stream: &str) -> Vec<Page> {
 
 pub struct ViewerScreen {
     entry: EntryId,
+    /// Pictures of a comment, with their title, instead of the post's own.
+    given: Option<(String, Vec<Inline>)>,
     id: String,
     index: usize,
     zoom: f32,
     pan: (f32, f32),
     info: bool,
     revealed: bool,
+    /// The GIF on screen cannot be shown moving.
+    gif_failed: bool,
     qr: Option<(String, QrCode)>,
     /// The page under the viewer is this post's page: Blue goes back to it instead of opening it again.
     over_post: bool,
@@ -82,6 +88,7 @@ impl ViewerScreen {
     pub fn new(entry: EntryId, id: String, index: usize) -> Self {
         ViewerScreen {
             entry,
+            given: None,
             state: State(format!("viewer {id}")),
             id,
             index,
@@ -89,9 +96,39 @@ impl ViewerScreen {
             pan: (0.0, 0.0),
             info: true,
             revealed: false,
+            gif_failed: false,
             qr: None,
             over_post: false,
             back_taken: false,
+        }
+    }
+
+    /// A comment's pictures (`items`) from post `post`.
+    pub fn pictures(entry: EntryId, post: String, title: String, items: Vec<Inline>) -> Self {
+        let state = State(format!("pictures {post} {}", items.first().map_or("", |i| i.link.as_str())));
+        ViewerScreen { given: Some((title, items)), state, ..Self::new(entry, post, 0) }
+    }
+
+    /// What the viewer steps through (`None`: the post is not here yet).
+    fn pages(&self, cx: &Cx<'_, RdHost>) -> Option<Vec<Page>> {
+        if let Some((_, items)) = &self.given {
+            return Some(
+                items
+                    .iter()
+                    .map(|m| match &m.gif {
+                        Some(g) => Page::Gif { gif: g.clone(), still: m.still.clone(), mp4: m.mp4.clone() },
+                        None => Page::Pic(Pic { url: m.full.clone(), w: 0, h: 0 }, None),
+                    })
+                    .collect(),
+            );
+        }
+        self.item(cx).map(|it| pages(it, cx.views.store.prefs.get("video_stream")))
+    }
+
+    fn title(&self, cx: &Cx<'_, RdHost>) -> String {
+        match &self.given {
+            Some((t, _)) => t.clone(),
+            None => self.item(cx).map_or(String::new(), |it| it.post.title.clone()),
         }
     }
 
@@ -112,12 +149,15 @@ impl ViewerScreen {
         let i = (self.index as i32 + d).clamp(0, n as i32 - 1) as usize;
         if i != self.index {
             self.index = i;
+            self.gif_failed = false;
             self.zoom = 1.0;
             self.pan = (0.0, 0.0);
         }
     }
 
-    fn blurred(&self, cx: &Cx<'_, RdHost>, it: &PostItem) -> bool {
+    fn blurred(&self, cx: &Cx<'_, RdHost>) -> bool {
+        // A comment's pictures were already seen in the comment.
+        let Some(it) = self.item(cx).filter(|_| self.given.is_none()) else { return false };
         let prefs = &cx.views.store.prefs;
         !self.revealed && ((it.post.over_18 && prefs.get("nsfw") == "blur") || (it.post.spoiler && prefs.get("spoilers") == "blur"))
     }
@@ -126,7 +166,7 @@ impl ViewerScreen {
 impl Machine<RdHost> for ViewerScreen {
     type Ev = ScreenEvent<RdHost>;
     fn step(&mut self, ev: &Self::Ev, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) -> Handled {
-        let n = self.item(cx).map_or(0, |it| pages(it, cx.views.store.prefs.get("video_stream")).len());
+        let n = self.pages(cx).map_or(0, |p| p.len());
         if common::color_key(ev) == Some(Color::Blue) && cx.views.store.prefs.on("color_keys") {
             self.comments(fx);
             return Handled::Yes;
@@ -145,7 +185,7 @@ impl Machine<RdHost> for ViewerScreen {
         }
         match ev {
             ScreenEvent::Mount => {
-                if self.item(cx).is_some_and(|it| matches!(it.media, Media::Imgur(_))) {
+                if self.given.is_none() && self.item(cx).is_some_and(|it| matches!(it.media, Media::Imgur(_))) {
                     fx.push(plx_machine::machine::Fx::App(RdFx::ResolveImgur(self.id.clone())));
                 }
                 Handled::Yes
@@ -182,6 +222,12 @@ impl Machine<RdHost> for ViewerScreen {
                 match *e {
                     PREV => self.step_page(-1, n),
                     NEXT => self.step_page(1, n),
+                    // A click does what OK does.
+                    _ if self.youtube(cx).is_some() => {
+                        if let Some(id) = self.youtube(cx) {
+                            fx.push(Fx::App(RdFx::OpenYouTube(id)));
+                        }
+                    }
                     _ => match self.play_arg(cx) {
                         Some(arg) => fx.push(plx_machine::machine::Fx::Nav(plx_machine::machine::NavOp::Push(arg))),
                         None => self.ok(cx),
@@ -203,33 +249,31 @@ impl Machine<RdHost> for ViewerScreen {
 impl ViewerScreen {
     /// The player for the current page, when it is a playable clip.
     fn play_arg(&self, cx: &Cx<'_, RdHost>) -> Option<crate::host::RdArg> {
-        let it = self.item(cx)?;
-        if self.blurred(cx, it) {
+        if self.blurred(cx) {
             return None;
         }
-        match pages(it, cx.views.store.prefs.get("video_stream")).get(self.index)? {
-            Page::Clip { play: Some(u), gif, .. } => Some(crate::host::RdArg::Play { url: u.clone(), title: it.post.title.clone(), looping: *gif }),
-            Page::Clip { play: None, .. } => None,
+        match self.pages(cx)?.get(self.index)? {
+            Page::Clip { play: Some(u), gif, .. } => Some(crate::host::RdArg::Play { url: u.clone(), title: self.title(cx), looping: *gif }),
+            Page::Gif { mp4: Some(u), .. } if self.gif_failed => Some(crate::host::RdArg::Play { url: u.clone(), title: self.title(cx), looping: true }),
             _ => None,
         }
     }
 
     /// A YouTube page: the video's ID (OK hands it to ytnative).
     fn youtube(&self, cx: &Cx<'_, RdHost>) -> Option<String> {
-        match &self.item(cx)?.media {
+        match &self.item(cx).filter(|_| self.given.is_none())?.media {
             Media::YouTube { id, .. } => Some(id.clone()),
             _ => None,
         }
     }
 
     fn ok(&mut self, cx: &Cx<'_, RdHost>) {
-        let Some(it) = self.item(cx) else { return };
-        if self.blurred(cx, it) {
+        if self.blurred(cx) {
             self.revealed = true;
             return;
         }
-        let pg = pages(it, cx.views.store.prefs.get("video_stream"));
-        if matches!(pg.get(self.index), Some(Page::Pic(..))) {
+        let Some(pg) = self.pages(cx) else { return };
+        if matches!(pg.get(self.index), Some(Page::Pic(..) | Page::Gif { .. })) {
             self.zoom = if self.zoom < 1.5 {
                 2.0
             } else if self.zoom < 3.0 {
@@ -300,10 +344,10 @@ impl Screen<RdHost> for ViewerScreen {
     fn prepare(&mut self, _b: &mut Budget, cx: &Cx<'_, RdHost>) {
         let post_ids = [RdArg::Post { id: String::new(), comment: None }.id(), RdArg::PostComments { id: String::new() }.id()];
         self.over_post = cx.views.beneath.is_some_and(|b| post_ids.contains(&b));
-        let want = self.item(cx).and_then(|it| match pages(it, cx.views.store.prefs.get("video_stream")).get(self.index) {
+        let want = self.pages(cx).and_then(|pg| match pg.get(self.index) {
             Some(Page::Clip { url, .. }) | Some(Page::Link(url, _)) => Some(url.clone()),
             // Nothing the TV can show: the post itself, for a phone.
-            Some(Page::Nothing) => Some(format!("https://www.reddit.com{}", it.post.permalink)),
+            Some(Page::Nothing) => self.item(cx).map(|it| format!("https://www.reddit.com{}", it.post.permalink)),
             _ => None,
         });
         match want {
@@ -321,38 +365,36 @@ impl Screen<RdHost> for ViewerScreen {
         let cx = f.cx;
         let p = f.painter;
         ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, 1.0]);
-        let Some(it) = self.item(cx) else {
+        let Some(pg) = self.pages(cx) else {
             ui::spinner(p, cx.views.now_ms, 960.0, 540.0);
             return;
         };
-        let pg = pages(it, cx.views.store.prefs.get("video_stream"));
+        let title = self.title(cx);
+        // Smaller copies of the post's own picture.
+        let post = self.item(cx).filter(|_| self.given.is_none()).map(|it| &it.post);
+        let adult = post.is_some_and(|p| p.over_18);
         let n = pg.len();
         self.index = self.index.min(n.saturating_sub(1));
-        let blurred = self.blurred(cx, it);
+        let blurred = self.blurred(cx);
         let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
         match pg.get(self.index).cloned().unwrap_or(Page::Nothing) {
             Page::Pic(pic, _) => {
                 if blurred {
-                    let small = rd_core::media::preview(&it.post, 140).map_or(pic.url.clone(), |p| p.url);
+                    let small = post.and_then(|p| rd_core::media::preview(p, 140)).map_or(pic.url.clone(), |p| p.url);
                     images::draw(p, images::BLUR, &small, screen, 0.0, Fit::Cover, [0.6, 0.6, 0.6, 1.0]);
-                    common::message(p, f.measure, Rect::new(0.0, 300.0, 1920.0, 400.0), if it.post.over_18 { "NSFW" } else { "Spoiler" }, "Press OK to show it.");
+                    common::message(p, f.measure, Rect::new(0.0, 300.0, 1920.0, 400.0), if adult { "NSFW" } else { "Spoiler" }, "Press OK to show it.");
                 } else {
-                    let z = self.zoom;
-                    let (iw, ih) = images::size_of(images::FULL, &pic.url).unwrap_or((pic.w.max(1) as f32, pic.h.max(1) as f32));
-                    let k = (1920.0 / iw).min(1080.0 / ih) * z;
-                    let (dw, dh) = (iw * k, ih * k);
-                    // Keep the picture covering the screen while panning a zoom.
-                    let max_x = ((dw - 1920.0) / 2.0).max(0.0);
-                    let max_y = ((dh - 1080.0) / 2.0).max(0.0);
-                    self.pan.0 = self.pan.0.clamp(-max_x, max_x);
-                    self.pan.1 = self.pan.1.clamp(-max_y, max_y);
-                    let r = Rect::new((1920.0 - dw) / 2.0 + self.pan.0, (1080.0 - dh) / 2.0 + self.pan.1, dw, dh);
+                    // Loaded, or as large as Reddit says; without either, the screen's shape (a
+                    // 1 x 1 picture would load at the wrong place).
+                    let said = (pic.w > 0 && pic.h > 0).then_some((pic.w as f32, pic.h as f32));
+                    let size = images::size_of(images::FULL, &pic.url).or(said).unwrap_or((1920.0, 1080.0));
+                    let r = self.zoomed(size);
                     match images::draw(p, images::FULL, &pic.url, r, 0.0, Fit::Contain, ui::WHITE) {
                         images::Drawn::Loading => {
                             // A smaller copy while the full one loads: in a gallery this page's
                             // own (the strip's thumbnail; the post's preview is the first
                             // picture), else the feed's.
-                            let small = if n > 1 { Some(pic.url.clone()) } else { rd_core::media::preview(&it.post, 640).map(|pv| pv.url) };
+                            let small = if n > 1 || post.is_none() { Some(pic.url.clone()) } else { post.and_then(|p| rd_core::media::preview(p, 640)).map(|pv| pv.url) };
                             if let Some(u) = small {
                                 images::draw(p, images::THUMB, &u, screen, 0.0, Fit::Contain, [0.7, 0.7, 0.7, 1.0]);
                             }
@@ -365,6 +407,24 @@ impl Screen<RdHost> for ViewerScreen {
                                 images::warm(images::FULL, &next.url, 1920.0, 1080.0);
                             }
                         }
+                    }
+                }
+            }
+            Page::Gif { gif, still, mp4 } => {
+                let size = crate::anim::size_of(&gif).or_else(|| images::size_of(images::THUMB, &still)).unwrap_or((1920.0, 1080.0));
+                let r = self.zoomed(size);
+                let drawn = crate::anim::draw(p, &gif, r, 0.0, ui::WHITE);
+                self.gif_failed = matches!(drawn, images::Drawn::Failed);
+                if !matches!(drawn, images::Drawn::At(_)) {
+                    let still = images::draw(p, images::THUMB, &still, r, 0.0, Fit::Contain, [0.7, 0.7, 0.7, 1.0]);
+                    if !self.gif_failed {
+                        ui::spinner(p, cx.views.now_ms, 960.0, 540.0);
+                    } else if mp4.is_some() {
+                        let c = Rect::new(890.0, 470.0, 140.0, 140.0);
+                        ui::fill(p, c, 70.0, [0.0, 0.0, 0.0, 0.6]);
+                        ui::icon::draw(p, ui::icon::Kind::Play, Rect::new(c.x + 42.0, c.y + 38.0, 64.0, 64.0), ui::WHITE, true);
+                    } else if matches!(still, images::Drawn::Failed) {
+                        common::message(p, f.measure, Rect::new(0.0, 300.0, 1920.0, 400.0), "Couldn't load the picture", &gif);
                     }
                 }
             }
@@ -419,7 +479,7 @@ impl Screen<RdHost> for ViewerScreen {
             let ts = ui::sz(26);
             ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 110.0), 0.0, [0.0, 0.0, 0.0, 0.0]);
             p.rect(Rect::new(0.0, 0.0, 1920.0, 140.0), 0.0, [0.0, 0.0, 0.0, 0.75], [0.0, 0.0, 0.0, 0.0], 0.0);
-            ui::text_cut(p, f.measure, &it.post.title, 60.0, 30.0, 1500.0, ts, ui::WHITE, ui::ALIGN_LEFT, true);
+            ui::text_cut(p, f.measure, &title, 60.0, 30.0, 1500.0, ts, ui::WHITE, ui::ALIGN_LEFT, true);
             if n > 1 {
                 ui::text_raw(p, &format!("{} / {}", self.index + 1, n), 1860.0, 30.0, ts, ui::WHITE, ui::ALIGN_RIGHT, true);
             }
@@ -439,6 +499,7 @@ impl Screen<RdHost> for ViewerScreen {
                     let url = match &pg[i] {
                         Page::Pic(pp, _) => Some(pp.url.clone()),
                         Page::Clip { poster: Some(pp), .. } => Some(pp.url.clone()),
+                        Page::Gif { still, .. } => Some(still.clone()),
                         _ => None,
                     };
                     if let Some(u) = url {
@@ -450,7 +511,7 @@ impl Screen<RdHost> for ViewerScreen {
                 }
                 bottom = y - 40.0;
             }
-            if matches!(pg.get(self.index), Some(Page::Pic(..))) && !blurred {
+            if matches!(pg.get(self.index), Some(Page::Pic(..) | Page::Gif { .. })) && !blurred && !self.gif_failed {
                 common::key_hints(p, f.measure, cx, bottom, common::VIEWER_HINTS);
                 bottom -= common::hint_band();
             }
@@ -486,6 +547,17 @@ impl Screen<RdHost> for ViewerScreen {
 }
 
 impl ViewerScreen {
+    /// Where a picture `iw` x `ih` goes at the current zoom; keeps it covering the screen while
+    /// panning.
+    fn zoomed(&mut self, (iw, ih): (f32, f32)) -> Rect {
+        let k = (1920.0 / iw).min(1080.0 / ih) * self.zoom;
+        let (dw, dh) = (iw * k, ih * k);
+        let max_x = ((dw - 1920.0) / 2.0).max(0.0);
+        let max_y = ((dh - 1080.0) / 2.0).max(0.0);
+        self.pan.0 = self.pan.0.clamp(-max_x, max_x);
+        self.pan.1 = self.pan.1.clamp(-max_y, max_y);
+        Rect::new((1920.0 - dw) / 2.0 + self.pan.0, (1080.0 - dh) / 2.0 + self.pan.1, dw, dh)
+    }
     fn draw_qr(&self, p: Painter) {
         if let Some((_, qr)) = &self.qr {
             ui::fill(p, Rect::new(QR_FRAME.x - 20.0, QR_FRAME.y - 20.0, QR_FRAME.w + 40.0, QR_FRAME.h + 40.0), 20.0, ui::WHITE);

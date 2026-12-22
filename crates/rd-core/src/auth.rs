@@ -199,6 +199,10 @@ pub fn parse_token_response(status: u16, body: &str, now: u64, prev_refresh: Opt
     }
     let v: Value = serde_json::from_str(body)
         .map_err(|_| RdError::Http { status, body: body.to_string() })?;
+    // A revoked refresh token is answered with a plain {"message": "Bad Request", "error": 400}.
+    if status == 400 && prev_refresh.is_some() && v["error"].is_u64() {
+        return Err(RdError::InvalidGrant);
+    }
     if let Some(err) = v["error"].as_str().or_else(|| v["error"].as_u64().map(|_| "http")) {
         return Err(match err {
             "invalid_grant" => RdError::InvalidGrant,

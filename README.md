@@ -52,11 +52,11 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   where you left it. OK shows a QR code for a phone, and again opens the page in the TV's
   browser. Other links open in the TV's browser or as a QR code.
 - **Comments:** threaded with coloured depth rails; "load more" and "continue this thread" in
-  place; pictures and GIFs in comments; Left goes to the parent, Right to the next thread. OK on
-  a comment follows its link (Reddit posts, comments, subreddits and users in the app, web pages
-  in reader mode or the TV's browser), lists them when there are several, and collapses a
-  comment without links. Links to a comment open on that comment. Comments new since your last visit are
-  marked (CH▲ / CH▼ jump between them), and **Live mode** keeps match and game threads updating.
+  place; pictures, moving GIFs and emotes right in the comments; Left goes to the parent, Right
+  to the next thread, CH▲ / CH▼ between top-level comments. OK on a comment shows its pictures full screen or follows its link (Reddit
+  posts, comments, subreddits and users in the app, web pages in reader mode or the TV's
+  browser), lists them when there are several, and collapses a comment without any. Links to a comment open on that comment. Comments new since your last visit are
+  marked (◀◀ / ▶▶ jump between them), and **Live mode** keeps match and game threads updating.
 - **Lean back:** a **slideshow** or a **video channel** of any feed (the Play button): pictures
   change every few seconds, videos play to the end. An optional **idle screen** shows pictures
   from a subreddit you choose. The TV's screensaver stays away while they play.
@@ -83,13 +83,14 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
 
 | Button | What it does |
 |---|---|
-| OK | Open; on a comment, collapse or expand it |
+| OK | Open; on a comment, its picture or link, else collapse or expand it |
 | Hold OK | The menu of a post, comment or subreddit |
 | BACK | Back; on the start page it opens the side menu, and twice quickly leaves the app |
 | Red / Green | Downvote / upvote |
 | Yellow | Save; right after Hide, undo it |
 | Blue | Open the comments |
-| CH▲ / CH▼ | Jump between new comments |
+| CH▲ / CH▼ | In comments: the previous / next top-level comment |
+| ◀◀ / ▶▶ | In comments: the previous / next new comment |
 | Pointer | Hover and click; push against the top or bottom edge to scroll |
 
 A line at the bottom of the screen shows what the colour buttons do on each page.

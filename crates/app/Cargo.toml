@@ -28,6 +28,8 @@ anyhow.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 reqwest.workspace = true
+# Moving GIFs (the version `image` decodes stills with).
+gif = "0.14"
 
 # Simulator only: PNG screenshots (same crate/version the vendored gfx layer decodes with).
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }

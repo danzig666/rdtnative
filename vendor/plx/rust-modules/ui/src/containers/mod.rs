@@ -245,7 +245,14 @@ impl<H: Host> Navigation<H> {
             let ret = if let Some(InputOwner::Entry(owner)) = self.modals.input_owner() {
                 if let Some(e) = self.modals.entry_mut(owner) { e.ret = ret; }
                 self.top_page().map(|e| e.ret.clone()).unwrap_or_default()
-            } else { ret };
+            } else {
+                // rdtnative: a menu that closes and opens a page in one go reports ITS focus;
+                // the page under it keeps the place saved when the menu opened.
+                match self.top_page() {
+                    Some(top) if ret.focus.is_some_and(|k| k.entry != top.id) => top.ret.clone(),
+                    _ => ret,
+                }
+            };
             self.tabs.stack.request(op, ret);
             return Vec::new();
         }
@@ -253,7 +260,9 @@ impl<H: Host> Navigation<H> {
             NavOp::Present(arg) => {
                 let host = self.top_page().map(|e| e.id);
                 if let Some(InputOwner::Entry(owner)) = self.input_owner() {
-                    if let Some(e) = self.entry_mut(owner) { e.ret = ret; }
+                    // rdtnative: nor does a menu that opens another in its place overwrite it.
+                    let own = ret.focus.is_none_or(|k| k.entry == owner);
+                    if let Some(e) = self.entry_mut(owner).filter(|_| own) { e.ret = ret; }
                 }
                 let (_, mut out) = self.modals.present(&mut self.ids, arg, self.next_style);
                 if let Some(h) = host {

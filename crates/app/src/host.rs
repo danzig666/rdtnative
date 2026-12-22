@@ -101,6 +101,8 @@ pub enum RdArg {
     Post { id: String, comment: Option<String> },
     /// Full-screen pictures (a gallery from item `index`), video posters, links.
     Viewer { id: String, index: usize },
+    /// A comment's pictures (or a linked one) full screen; `post`: where they came from.
+    Pictures { post: String, title: String, items: Vec<rd_core::media::Inline> },
     /// A link opened on the TV: an article in reader mode, else a QR code to open it on a phone.
     /// `post`: the post it came from (Right in reader mode goes to its comments).
     Link { url: String, post: Option<String> },
@@ -148,6 +150,7 @@ impl ScreenArg for RdArg {
             RdArg::Feed(_) => 4,
             RdArg::Post { .. } => 5,
             RdArg::Viewer { .. } => 6,
+            RdArg::Pictures { .. } => 47,
             RdArg::Link { .. } => 7,
             RdArg::Settings => 8,
             RdArg::SettingsPage(_) => 9,
@@ -326,7 +329,7 @@ struct Mount {
 /// The post a page shows, if any.
 fn post_of(arg: &RdArg) -> Option<&str> {
     match arg {
-        RdArg::Post { id, .. } | RdArg::PostComments { id } | RdArg::Viewer { id, .. } => Some(id),
+        RdArg::Post { id, .. } | RdArg::PostComments { id } | RdArg::Viewer { id, .. } | RdArg::Pictures { post: id, .. } => Some(id),
         // Comment menus carry a thread key ("post" or "post/comment").
         RdArg::Menu(MenuKind::Post(id) | MenuKind::Comment(id, _) | MenuKind::Links(id, _)) => Some(store::split_thread_key(id).0),
         _ => None,
@@ -355,6 +358,7 @@ impl Mounter<RdHost> for Mount {
             RdArg::Feed(f) => Box::new(feed::FeedScreen::new(entry, f.clone(), cx)),
             RdArg::Post { id, comment } => Box::new(post::PostScreen::new(entry, id.clone(), comment.clone())),
             RdArg::Viewer { id, index } => Box::new(viewer::ViewerScreen::new(entry, id.clone(), *index)),
+            RdArg::Pictures { post, title, items } => Box::new(viewer::ViewerScreen::pictures(entry, post.clone(), title.clone(), items.clone())),
             RdArg::Link { url, post } if rd_core::article::readable(url) => Box::new(reader::ReaderScreen::new(entry, url.clone(), post.clone())),
             RdArg::Link { url, .. } => Box::new(viewer::LinkScreen::new(entry, url.clone())),
             RdArg::Settings => Box::new(settings::SettingsScreen::root(entry)),
@@ -403,7 +407,7 @@ enum Work {
     UserItems { epoch: u64, key: FeedKey, more: bool, result: Result<(Vec<comments::Thing>, Option<String>), String> },
     Subs { epoch: u64, mine: bool, query: Option<String>, result: Result<Vec<Subreddit>, String> },
     /// An action went through, or failed with this message.
-    Action { undo: Option<Box<dyn FnOnce(&mut Store) + Send>>, error: Option<String>, ok_toast: Option<String> },
+    Action { settle: Option<Settle>, error: Option<String>, ok_toast: Option<String> },
     Replied { parent: String, post: String, result: Result<Option<Node>, String> },
     Article { url: String, result: Result<rd_core::article::Article, String> },
     /// `/api/v1/me`; `asked` is the unread-count generation it was asked in (`None`: it failed).
@@ -608,6 +612,7 @@ impl AppRig {
         self.store.threads.clear();
         self.store.about.clear();
         self.store.subs_mine = Default::default();
+        self.store.flights = Default::default();
         self.store.multis = Default::default();
         self.store.sub_pages.clear();
         self.store.profiles.clear();
@@ -1002,11 +1007,11 @@ impl AppRig {
                     Err(e) => list.error = Some(e),
                 }
             }
-            Work::Action { undo, error, ok_toast } => {
+            Work::Action { settle, error, ok_toast } => {
+                if let Some(f) = settle {
+                    f(&mut self.store, error.is_none());
+                }
                 if let Some(e) = error {
-                    if let Some(u) = undo {
-                        u(&mut self.store);
-                    }
                     self.store.toast(e, now);
                 } else if let Some(t) = ok_toast {
                     self.store.toast(t, now);
@@ -1728,12 +1733,12 @@ impl AppRig {
         true
     }
 
-    /// Runs a signed-in POST in the background; on failure `undo` puts the store back.
+    /// Runs a signed-in POST in the background; `settle` then hears whether it worked.
     fn action(
         &mut self,
         from: MachineId,
         req: (&'static str, Vec<(String, String)>),
-        undo: Option<Box<dyn FnOnce(&mut Store) + Send>>,
+        settle: Option<Settle>,
         ok_toast: Option<String>,
     ) {
         let Some(s) = self.session() else { return };
@@ -1744,7 +1749,7 @@ impl AppRig {
                 crate::log(&format!("{path}: {e}"));
                 crate::errors::plain(&e)
             });
-            Work::Action { undo, error, ok_toast }
+            Work::Action { settle, error, ok_toast }
         });
     }
 
@@ -1757,54 +1762,33 @@ impl AppRig {
             -1 => Some(false),
             _ => None,
         };
-        let undo: Option<Box<dyn FnOnce(&mut Store) + Send>>;
-        if let Some(id) = fullname.strip_prefix("t3_") {
-            let Some(p) = self.store.posts.get_mut(id) else { return };
-            let before = (p.post.likes, p.post.score);
-            p.post.score += score_delta(p.post.likes, want);
-            p.post.likes = want;
-            let id = id.to_string();
-            undo = Some(Box::new(move |s: &mut Store| {
-                if let Some(p) = s.posts.get_mut(&id) {
-                    (p.post.likes, p.post.score) = before;
-                }
-            }));
-        } else {
-            // The comment in every thread it shows in (the post's and a comment link's).
-            let mut found = Vec::new();
-            for (key, st) in self.store.threads.iter_mut() {
-                if let Some(c) = find_comment(&mut st.tree, &fullname) {
-                    found.push((key.clone(), (c.likes, c.score)));
-                    c.score += score_delta(c.likes, want);
-                    c.likes = want;
-                    st.gen = st.gen.wrapping_add(1);
-                }
-            }
-            if found.is_empty() {
-                return;
-            }
-            let name = fullname.clone();
-            undo = Some(Box::new(move |s: &mut Store| {
-                for (key, before) in found {
-                    if let Some(c) = s.threads.get_mut(&key).and_then(|st| find_comment(&mut st.tree, &name)) {
-                        (c.likes, c.score) = before;
-                    }
-                }
-            }));
-        }
+        let Some(before) = vote_of(&mut self.store, &fullname) else { return };
+        let (key, name) = (format!("vote {fullname}"), fullname.clone());
+        let seq = self.store.flights.begin(&key, before);
+        set_vote(&mut self.store, &fullname, want);
         self.store.bump();
-        self.action(from, listing::vote(&fullname, dir), undo, None);
+        let settle: Settle = Box::new(move |s, ok| {
+            if let Some(v) = s.flights.end(&key, seq, ok.then_some(want)) {
+                set_vote(s, &name, v);
+            }
+        });
+        self.action(from, listing::vote(&fullname, dir), Some(settle), None);
     }
 
     fn save_thing(&mut self, from: MachineId, fullname: String, on: bool) {
         if self.need_sign_in() {
             return;
         }
+        let (key, name) = (format!("save {fullname}"), fullname.clone());
+        let seq = self.store.flights.begin(&key, Some(!on));
         set_saved(&mut self.store, &fullname, on);
         self.store.bump();
-        let name = fullname.clone();
-        let undo: Box<dyn FnOnce(&mut Store) + Send> = Box::new(move |s: &mut Store| set_saved(s, &name, !on));
-        self.action(from, listing::save(&fullname, on), Some(undo), Some(if on { "Saved".into() } else { "Removed from saved".into() }));
+        let settle: Settle = Box::new(move |s, ok| {
+            if let Some(v) = s.flights.end(&key, seq, ok.then_some(Some(on))) {
+                set_saved(s, &name, v == Some(true));
+            }
+        });
+        self.action(from, listing::save(&fullname, on), Some(settle), Some(if on { "Saved".into() } else { "Removed from saved".into() }));
     }
 
     /// Asks for the user's name and unread count (at start, after a sign-in or switch, and every
@@ -1939,10 +1923,10 @@ impl AppRig {
         let url = self.signin_authorize.clone();
         self.store.toast("Opening Reddit in the TV's browser\u{2026}", self.now_ms);
         self.spawn(from, "browser", move || match crate::player::launch_browser(&url) {
-            Ok(()) => Work::Action { undo: None, error: None, ok_toast: None },
+            Ok(()) => Work::Action { settle: None, error: None, ok_toast: None },
             Err(e) => {
                 crate::log(&format!("browser: {e}"));
-                Work::Action { undo: None, error: Some("The TV's browser did not open. Use a phone or computer.".into()), ok_toast: None }
+                Work::Action { settle: None, error: Some("The TV's browser did not open. Use a phone or computer.".into()), ok_toast: None }
             }
         });
     }
@@ -2379,6 +2363,35 @@ fn open_path(nodes: &[Node], name: &str, toggled: &mut HashSet<String>) -> bool 
 }
 
 /// Marks a post, or a comment in every thread it shows in, saved or not.
+/// Hears whether a signed-in action worked: undoes what the screen showed early when not.
+type Settle = Box<dyn FnOnce(&mut Store, bool) + Send>;
+
+fn vote_of(s: &mut Store, fullname: &str) -> Option<Option<bool>> {
+    if let Some(id) = fullname.strip_prefix("t3_") {
+        return s.posts.get(id).map(|p| p.post.likes);
+    }
+    s.threads.values_mut().find_map(|st| find_comment(&mut st.tree, fullname).map(|c| c.likes))
+}
+
+/// Shows vote `want` on a post, or on a comment in every thread it shows in (the post's and a
+/// comment link's).
+fn set_vote(s: &mut Store, fullname: &str, want: Option<bool>) {
+    if let Some(id) = fullname.strip_prefix("t3_") {
+        if let Some(p) = s.posts.get_mut(id) {
+            p.post.score += score_delta(p.post.likes, want);
+            p.post.likes = want;
+        }
+        return;
+    }
+    for st in s.threads.values_mut() {
+        if let Some(c) = find_comment(&mut st.tree, fullname) {
+            c.score += score_delta(c.likes, want);
+            c.likes = want;
+            st.gen = st.gen.wrapping_add(1);
+        }
+    }
+}
+
 fn set_saved(s: &mut Store, fullname: &str, on: bool) {
     if let Some(p) = fullname.strip_prefix("t3_").and_then(|id| s.posts.get_mut(id)) {
         p.post.saved = on;
@@ -2548,7 +2561,11 @@ impl Rig<RdHost> for AppRig {
                 }
                 let places = self.store.hide_post(&id);
                 let (undo_id, undo_places) = (id.clone(), places.clone());
-                let undo: Box<dyn FnOnce(&mut Store) + Send> = Box::new(move |s: &mut Store| s.unhide(&undo_id, &undo_places));
+                let undo: Settle = Box::new(move |s, ok| {
+                    if !ok {
+                        s.unhide(&undo_id, &undo_places)
+                    }
+                });
                 self.action(from, listing::hide(&format!("t3_{id}"), true), Some(undo), None);
                 self.store.hidden = Some(HiddenPost { id, places, until_ms: now.wrapping_add(HIDE_UNDO_MS) });
                 self.store.toast_for("Hidden \u{b7} Yellow: undo", now, HIDE_UNDO_MS);
@@ -2563,11 +2580,24 @@ impl Rig<RdHost> for AppRig {
                 if self.need_sign_in() {
                     return;
                 }
-                if let Some(a) = self.store.about.get_mut(&sub.to_ascii_lowercase()) {
+                let key = sub.to_ascii_lowercase();
+                if let Some(a) = self.store.about.get_mut(&key) {
                     a.subscribed = on;
                 }
-                self.store.subs_mine = Default::default();
-                self.action(from, listing::subscribe(&sub, on), None, Some(if on { format!("Joined r/{sub}") } else { format!("Left r/{sub}") }));
+                let settle: Settle = Box::new(move |s, ok| match (ok, on) {
+                    (false, _) => {
+                        if let Some(a) = s.about.get_mut(&key) {
+                            a.subscribed = !on;
+                        }
+                    }
+                    // The Joined list: loads again with the new one, or goes without the one left.
+                    (true, true) => s.subs_mine = Default::default(),
+                    (true, false) => {
+                        s.subs_mine.items.retain(|x| !x.display_name.eq_ignore_ascii_case(&key));
+                        s.subs_mine.gen = s.subs_mine.gen.wrapping_add(1);
+                    }
+                });
+                self.action(from, listing::subscribe(&sub, on), Some(settle), Some(if on { format!("Joined r/{sub}") } else { format!("Left r/{sub}") }));
             }
             RdFx::Reply { parent, post, text } => self.reply(from, parent, post, text),
             RdFx::SetDraft { parent, text } => self.store.set_draft(parent, text),
@@ -2660,11 +2690,11 @@ impl Rig<RdHost> for AppRig {
             RdFx::OpenYouTube(id) => {
                 self.store.toast("Opening the video in ytnative…", now);
                 self.spawn(from, "youtube", move || match crate::player::launch_youtube(&id) {
-                    Ok(_) => Work::Action { undo: None, error: None, ok_toast: None },
+                    Ok(_) => Work::Action { settle: None, error: None, ok_toast: None },
                     Err(e) => {
                         crate::log(&format!("youtube: {e}"));
                         Work::Action {
-                            undo: None,
+                            settle: None,
                             error: Some("Install ytnative (or LG's YouTube app) to play YouTube videos here. Full screen shows a QR code for a phone.".into()),
                             ok_toast: None,
                         }
@@ -2674,10 +2704,10 @@ impl Rig<RdHost> for AppRig {
             RdFx::OpenBrowser(url) => {
                 self.store.toast("Opening the link in the browser…", now);
                 self.spawn(from, "browser", move || match crate::player::launch_browser(&url) {
-                    Ok(()) => Work::Action { undo: None, error: None, ok_toast: None },
+                    Ok(()) => Work::Action { settle: None, error: None, ok_toast: None },
                     Err(e) => {
                         crate::log(&format!("browser: {e}"));
-                        Work::Action { undo: None, error: Some("The TV's browser did not open. Scan the code to open the link on a phone.".into()), ok_toast: None }
+                        Work::Action { settle: None, error: Some("The TV's browser did not open. Scan the code to open the link on a phone.".into()), ok_toast: None }
                     }
                 });
             }

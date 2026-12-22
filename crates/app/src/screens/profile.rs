@@ -360,7 +360,6 @@ impl ProfileScreen {
                 let current = sorts.iter().position(|s| *s == self.sort).unwrap_or(0);
                 let b = ChoiceBox::new(self.entry, i, sorts.iter().map(|s| s.label_in(&feed).to_string()).collect(), current, anchor);
                 self.focus_req.set(Some(b.list.elem(current)));
-                ui::MENUS_OPEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 self.choice = Some(b);
             }
             Bar::Refresh => {
@@ -374,7 +373,6 @@ impl ProfileScreen {
 
     fn close_choice(&mut self) {
         if let Some(b) = self.choice.take() {
-            ui::MENUS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             self.focus_req.set(Some(BAR_BASE + b.row as u32));
         }
     }
@@ -487,7 +485,6 @@ impl Machine<RdHost> for ProfileScreen {
                 let e = *e;
                 if e >= ui::CHOICE_BASE {
                     if let Some(b) = self.choice.take() {
-                        ui::MENUS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                         self.focus_req.set(Some(BAR_BASE + b.row as u32));
                         if let Some(s) = b.list.index(e, b.options.len()).and_then(|i| self.sorts().get(i).copied()) {
                             self.show(self.tab, s, fx);

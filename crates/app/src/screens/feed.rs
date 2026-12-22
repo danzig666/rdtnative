@@ -791,13 +791,11 @@ impl FeedScreen {
         };
         let b = ChoiceBox::new(self.entry, row, options, current, anchor);
         self.focus_req.set(Some(b.list.elem(current)));
-        ui::MENUS_OPEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.choice = Some((c, b));
     }
 
     fn close_choice(&mut self) {
         if let Some((_, b)) = self.choice.take() {
-            ui::MENUS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             self.focus_req.set(Some(BAR_BASE + b.row as u32));
         }
     }
@@ -806,9 +804,7 @@ impl FeedScreen {
         let Some((c, _)) = self.choice.as_ref() else { return };
         let c = *c;
         let row = self.choice.as_ref().map_or(0, |(_, b)| b.row);
-        if self.choice.take().is_some() {
-            ui::MENUS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-        }
+        self.choice = None;
         // Back to the button that opened it (a new sort moves to the first post instead).
         self.focus_req.set(Some(BAR_BASE + row as u32));
         match c {
@@ -937,7 +933,8 @@ impl FeedScreen {
         if *self.pv_sig.borrow() == sig && self.pv.rect == inner && self.pv.len() > 0 {
             return;
         }
-        if self.pv_sig.borrow().0 != sig.0 {
+        let same = self.pv_sig.borrow().0 == sig.0;
+        if !same {
             // Another post: the one left keeps its place; this one opens where it was left, or
             // from its top. Spoilers are hidden again.
             let was = self.pv_sig.borrow().0.clone();
@@ -958,10 +955,24 @@ impl FeedScreen {
             Some(t) => ctree::rows(t, &it.post.author, st.username().unwrap_or_default(), None, &HashSet::new()),
             None => vec![],
         };
+        // The comment being read keeps its place while the whole thread comes in around it.
+        let anchor = same
+            .then(|| self.reading(cx))
+            .flatten()
+            .and_then(|i| ctree::anchor(&self.pv_rows.borrow(), i.checked_sub(1)?))
+            .and_then(|(i, name, under)| Some((name, self.pv.top(i + 1)?, under)));
         let w = inner.w;
         let mut heights = vec![head_layout(it, w, inner.h, Self::thumbs_on(cx)).h];
         heights.extend(rows.iter().map(|c| ctree::height(c, w)));
         self.pv.set_heights(&heights);
+        if let Some((name, was, under)) = anchor {
+            if let Some(j) = rows.iter().position(|r| matches!(r, CItem::Comment { name: n, .. } if *n == name)) {
+                self.pv.shift(self.pv.top(j + 1).unwrap_or(was) - was);
+                let to = (j + 1 + under).min(rows.len());
+                self.pv.reveal(to);
+                self.focus_req.set(Some(self.pv.elem(to)));
+            }
+        }
         if !rows.is_empty() {
             if let Some((scroll, comment)) = self.pv_pending.borrow_mut().take() {
                 self.pv.jump(scroll);
@@ -969,6 +980,12 @@ impl FeedScreen {
             }
         }
         *self.pv_rows.borrow_mut() = rows;
+    }
+
+    /// The preview's row focus is on, or on its way to (0: the post itself).
+    fn reading(&self, cx: &Cx<'_, RdHost>) -> Option<usize> {
+        let e = self.focus_req.get().or_else(|| cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem));
+        e.and_then(|e| self.pv.index(e))
     }
 
     /// The post the two-pane preview shows: the one focused last.
@@ -1126,6 +1143,18 @@ impl Machine<RdHost> for FeedScreen {
                 fx.invalidate(plx_machine::present::Provenance::Input);
             }
             return Handled::Yes;
+        }
+        // CH▲ / CH▼ in the preview: from one top-level comment to the next.
+        if self.choice.is_none() && self.layout == Layout::Split {
+            if let (Some(forward), Some(at)) = (ctree::thread_key(ev), self.reading(cx)) {
+                let to = ctree::next_top(&self.pv_rows.borrow(), at.checked_sub(1), forward);
+                if let Some(j) = to {
+                    self.pv.reveal_top(j + 1);
+                    self.focus_req.set(Some(self.pv.elem(j + 1)));
+                    fx.invalidate(plx_machine::present::Provenance::Input);
+                }
+                return Handled::Yes;
+            }
         }
         // Down on the last post after the next page failed: try it again.
         if let ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Down, edge: Edge::Down, .. }, .. }) = ev {
@@ -1930,10 +1959,10 @@ impl FeedScreen {
                 common::badge(p, m, x + w_score + 20.0, y + 2.0, fl, ui::with_alpha(ui::accent(), 0.3), ui::WHITE, (ms as f32 * 0.85) as i32);
             }
             y += ms as f32 * ui::LH + 16.0;
-            let blur = (it.post.over_18 && prefs.get("nsfw") == "blur") || (it.post.spoiler && prefs.get("spoilers") == "blur");
+            let blur = Self::covered(cx, it);
             if let (Some(h), Some((url, _, _))) = (head.pic_h, preview_pic(it)) {
                 let r = Rect::new(x, y, w, h);
-                *self.preview_media.borrow_mut() = Some((r, it.post.id.clone()));
+                *self.preview_media.borrow_mut() = Some((crate::flow::intersect(r, pane), it.post.id.clone()));
                 ui::fill(p, r, 14.0, [0.0, 0.0, 0.0, 0.4]);
                 let drawn = if blur {
                     let small = rd_core::media::preview(&it.post, 140).map_or(url.clone(), |p| p.url);
@@ -1970,7 +1999,8 @@ impl FeedScreen {
                 }
             }
         }
-        // The comments under the post.
+        // The comments under the post; their pictures are covered like the post's own.
+        let cover = Self::covered(cx, it);
         let thread = cx.views.store.thread(&it.post.id);
         let rows = self.pv_rows.borrow();
         if rows.is_empty() {
@@ -1990,6 +2020,7 @@ impl FeedScreen {
                 focus: (focus == Some(i)).then(|| self.pv.focus_t(now)),
                 glow: 0.0,
                 target: false,
+                cover,
                 revealed: matches!(c, CItem::Comment { name, .. } if self.pv_revealed.borrow().contains(name)),
                 loading: matches!(c, CItem::More { id, .. } if thread.is_some_and(|t| t.loading_more.contains(id))),
                 clip: pane,
@@ -2004,15 +2035,21 @@ impl FeedScreen {
         }
     }
 
+    /// The post's pictures are blurred until it is opened (NSFW or a spoiler, by the settings).
+    fn covered(cx: &Cx<'_, RdHost>, it: &PostItem) -> bool {
+        let prefs = &cx.views.store.prefs;
+        (it.post.over_18 && prefs.get("nsfw") == "blur") || (it.post.spoiler && prefs.get("spoilers") == "blur")
+    }
+
     /// OK on comment row `r` of the preview: reveal its spoilers, open or close it, or load more.
     fn activate_comment(&self, r: usize, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
-        let Some(id) = self.preview_post(cx).map(|it| it.post.id.clone()) else { return };
+        let Some((id, cover)) = self.preview_post(cx).map(|it| (it.post.id.clone(), Self::covered(cx, it))) else { return };
         let row = self.pv_rows.borrow().get(r).cloned();
-        match row {
-            Some(CItem::Comment { name, body, collapsed, .. }) => {
-                if body.contains(">!") && !self.pv_revealed.borrow().contains(&name) {
+        match row.clone() {
+            Some(CItem::Comment { name, body, media, collapsed, .. }) => {
+                if !collapsed && (body.contains(">!") || cover && !media.is_empty()) && !self.pv_revealed.borrow().contains(&name) {
                     self.pv_revealed.borrow_mut().insert(name);
-                } else if collapsed || !ctree::follow_links(&id, &id, &name, &body, fx) {
+                } else if !row.is_some_and(|c| ctree::open(&c, &id, &id, fx)) {
                     fx.push(Fx::App(RdFx::ToggleComment { post: id, name }));
                 }
             }

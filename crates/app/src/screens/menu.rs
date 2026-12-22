@@ -180,7 +180,7 @@ impl MenuScreen {
                 let fav = st.prefs.is_favorite(sub);
                 rows.push((Row::new(if fav { "Remove from favourites" } else { "Add to favourites" }).icon(Icon::Star), Act::Favorite(sub.clone())));
                 if signed {
-                    let joined = st.about.get(&sub.to_ascii_lowercase()).is_some_and(|a| a.subscribed);
+                    let joined = st.about.get(&sub.to_ascii_lowercase()).map_or_else(|| st.subs_mine.items.iter().any(|s| s.display_name.eq_ignore_ascii_case(sub)), |a| a.subscribed);
                     rows.push((Row::new(if joined { "Leave" } else { "Join" }).icon(Icon::Check), Act::Subscribe(sub.clone(), !joined)));
                 }
                 rows.push((about_row(sub), Act::Push(RdArg::SubInfo { sub: sub.clone(), from_feed: *from_feed })));
@@ -214,6 +214,11 @@ impl MenuScreen {
             MenuKind::Links(post, comment) => {
                 title = "Links".into();
                 let mut links: Vec<(String, String)> = Vec::new();
+                let post_id = crate::store::split_thread_key(post).0.to_string();
+                // A comment's pictures, then its links.
+                let mut media = Vec::new();
+                // The post's own picture or video opens as OK on the post does (covered when it is).
+                let own = st.post(post).filter(|p| comment.is_empty() && !matches!(p.media, Media::None | Media::Link { .. } | Media::YouTube { .. })).map(|p| p.post.url.clone());
                 let body = if comment.is_empty() {
                     st.post(post).map(|p| {
                         if !p.post.is_self && !p.post.url.is_empty() {
@@ -222,25 +227,33 @@ impl MenuScreen {
                         p.post.selftext.clone()
                     })
                 } else {
-                    st.thread(post).and_then(|t| find(&t.tree, comment)).map(|c| c.body.clone())
+                    st.thread(post).and_then(|t| find(&t.tree, comment)).map(|c| {
+                        media = rd_core::media::inline_media(&c.body, &c.embeds);
+                        if let Some(page) = super::ctree::pictures_page(&post_id, &c.author, &media) {
+                            let many = media.iter().filter(|m| !m.emote).count() > 1;
+                            rows.push((Row::new(if many { "Pictures" } else { "Picture" }).icon(Icon::Film), Act::Push(page)));
+                        }
+                        c.body.clone()
+                    })
                 };
                 for (u, t) in rd_core::markdown::links(&rd_core::markdown::parse(&body.unwrap_or_default())) {
-                    if !links.iter().any(|(x, _)| *x == u) {
+                    if !links.iter().any(|(x, _)| *x == u) && !super::ctree::shows(&media, &u) {
                         links.push((u, t));
                     }
                 }
-                if links.is_empty() {
+                if links.is_empty() && rows.is_empty() {
                     rows.push((Row::new("No links here"), Act::Close));
                 }
                 for (u, t) in links {
                     let label = if t.is_empty() || t == u { u.clone() } else { format!("{t}  \u{b7}  {}", rd_core::media::host(&u)) };
                     let act = match rd_core::listing::parse_reddit_link(&u) {
+                        _ if own.as_ref() == Some(&u) => Act::Viewer(post_id.clone()),
                         Some(rd_core::listing::RedditLink::Sub(s)) => Act::Push(RdArg::Feed(Feed::Sub(s))),
                         Some(rd_core::listing::RedditLink::User(n)) => Act::Push(RdArg::Profile(n)),
                         Some(rd_core::listing::RedditLink::Custom { owner, name }) => Act::Push(RdArg::Feed(Feed::Custom { owner, name })),
                         Some(rd_core::listing::RedditLink::Post(id, c)) => Act::Push(RdArg::Post { id, comment: c }),
                         Some(rd_core::listing::RedditLink::Share(s)) => Act::Share(s),
-                        None => Act::Read(u.clone(), crate::store::split_thread_key(post).0.to_string()),
+                        None => Act::Read(u.clone(), post_id.clone()),
                     };
                     rows.push((Row::new(label).icon(Icon::Leave).raw(), act));
                 }
@@ -358,11 +371,12 @@ impl MenuScreen {
             }
             Act::Read(url, post) => {
                 close(fx);
-                fx.push(Fx::Nav(NavOp::Push(RdArg::Link { url, post: Some(post) })));
+                super::post::open_link(&url, &post, fx);
             }
             Act::Push(arg) => {
                 close(fx);
-                fx.push(Fx::Nav(NavOp::Push(arg)));
+                // A menu opens in this one's place, not as a page.
+                fx.push(Fx::Nav(if matches!(arg, RdArg::Menu(_)) { NavOp::Present(arg) } else { NavOp::Push(arg) }));
             }
             Act::Favorite(sub) => {
                 close(fx);

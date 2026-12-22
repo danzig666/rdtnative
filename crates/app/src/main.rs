@@ -5,6 +5,7 @@
 //! pointer, wheel and edge glide.
 
 mod accounts;
+mod anim;
 mod awake;
 mod crashtrace; // fatal-signal tracer -> /tmp/rdtnative/crash.log (see `cargo xtask crash`)
 mod edge;

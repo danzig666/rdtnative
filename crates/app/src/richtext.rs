@@ -162,9 +162,10 @@ impl Ctx {
         // Merge with the previous run of the same look.
         if let Some(Item::Text { s: ps, w: pw, size: psz, code: pc, ink: pi, strike, underline, spoiler: psp, x, .. }) = line.pending.last_mut() {
             if *psz == size && *pc == code && *pi == ink && *strike == (style & STRIKE != 0) && *underline == link && *psp == spoiler && (*x + *pw - line.x).abs() < 0.5 {
+                // Measured as it is drawn, whole: the widths of its words do not add up to it.
                 ps.push_str(s);
-                *pw += w;
-                line.x += w;
+                *pw = ui::width_code(ps, size, code).max(*pw);
+                line.x = *x + *pw;
                 return;
             }
         }
@@ -348,9 +349,13 @@ thread_local! {
     static CACHE: RefCell<HashMap<(String, u32, i32, u64), Rc<Laid>>> = RefCell::new(HashMap::new());
 }
 
-/// [`layout`] of markdown `md`, cached under `key` (a comment's or post's ID).
+/// [`layout`] of markdown `md`, cached under `key` (a comment's or post's ID) and the text itself
+/// (an edited one is laid out again).
 pub fn cached(key: &str, md: &str, w: f32, size: i32) -> Rc<Laid> {
-    let k = (key.to_string(), w.round() as u32, size, ui::fonts_key());
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    (md, ui::fonts_key()).hash(&mut hash);
+    let k = (key.to_string(), w.round() as u32, size, hash.finish());
     if let Some(l) = CACHE.with(|c| c.borrow().get(&k).cloned()) {
         return l;
     }

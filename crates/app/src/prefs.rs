@@ -124,6 +124,7 @@ pub const OPTS: &[Opt] = &[
         default: "2",
     },
     Opt { key: "preview_text", label: "Text preview in the feed", help: "Show the start of text posts in the feed.", values: ON_OFF, default: "on" },
+    Opt { key: "move_gifs", label: "Moving GIFs in comments", help: "Play GIFs and moving emotes right in the comments. Off shows a still; OK still plays it full screen.", values: ON_OFF, default: "on" },
     Opt { key: "show_thumbs", label: "Pictures in the feed", help: "Off shows titles only, for slow networks.", values: ON_OFF, default: "on" },
     // The language names stay in their own language (no rows in strings.tsv).
     Opt {
@@ -294,7 +295,7 @@ pub fn pages() -> [Page; 5] {
         Page {
             title: "Feeds and comments",
             icon: K::List,
-            keys: &["start_page", "default_sort", "default_time", "remember_sort", "comment_sort", "collapse_depth", "collapse_mod", "live_refresh"],
+            keys: &["start_page", "default_sort", "default_time", "remember_sort", "comment_sort", "collapse_depth", "collapse_mod", "move_gifs", "live_refresh"],
         },
         Page { title: "Remote and navigation", icon: K::Gauge, keys: &["edge_scroll", "wheel_rows", "smooth_scroll", "left_sidebar", "back_exit", "color_keys", "key_hints"] },
         // Settings shows the idle screen's subreddit (typed, not an option) under "idle_after".

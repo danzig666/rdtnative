@@ -628,6 +628,23 @@ pub struct ChoiceBox {
     pub list: VList,
     /// The values are content (audio track names): shown as given, not translated.
     pub raw: bool,
+    /// Counts it as an open menu until it is dropped, however its page goes.
+    _open: MenuOpen,
+}
+
+struct MenuOpen;
+
+impl MenuOpen {
+    fn new() -> MenuOpen {
+        MENUS_OPEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        MenuOpen
+    }
+}
+
+impl Drop for MenuOpen {
+    fn drop(&mut self) {
+        MENUS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
 pub const CHOICE_BASE: u32 = 0x7f00_0000;
@@ -649,6 +666,7 @@ impl ChoiceBox {
             current,
             list: VList { entry, group: CHOICE_GROUP, base: CHOICE_BASE, rect: Rect::new(x + 8.0, y + 8.0, w - 16.0, h - 16.0), row_h: ROW_H, text_size: 26 },
             raw: false,
+            _open: MenuOpen::new(),
         }
     }
     /// Values shown as given (see [`ChoiceBox::raw`]).

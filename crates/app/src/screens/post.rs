@@ -188,15 +188,15 @@ fn squeeze(widths: &[f32], room: f32, min: f32) -> Vec<f32> {
     widths.iter().map(|w| w.min(lo)).collect()
 }
 
-/// CH▼ / ⏩ (N on a keyboard): the next new comment (`true`); CH▲ / ⏪ (P): the one before.
+/// ⏩ (N on a keyboard): the next new comment (`true`); ⏪ (P): the one before.
 fn new_comment_key(ev: &ScreenEvent<RdHost>) -> Option<bool> {
-    use plx_ui::consts::{WCODE_CH_DOWN_KEY, WCODE_CH_UP_KEY, WCODE_FASTFORWARD, WCODE_REWIND};
+    use plx_ui::consts::{WCODE_FASTFORWARD, WCODE_REWIND};
     let ScreenEvent::Input(InputEvent { kind: InputKind::Key { key: Key::Other, sym, wcode, edge: Edge::Down | Edge::Repeat, .. }, .. }) = ev else {
         return None;
     };
     match (*wcode, *sym) {
-        (WCODE_CH_DOWN_KEY | WCODE_FASTFORWARD, _) | (_, 0x6e) => Some(true),
-        (WCODE_CH_UP_KEY | WCODE_REWIND, _) | (_, 0x70) => Some(false),
+        (WCODE_FASTFORWARD, _) | (_, 0x6e) => Some(true),
+        (WCODE_REWIND, _) | (_, 0x70) => Some(false),
         _ => None,
     }
 }
@@ -407,17 +407,11 @@ impl PostScreen {
             return;
         }
         self.sig_right.set(sig);
-        // The comment being read keeps its place on screen while comments come in above it
-        // (unless focus is already on its way somewhere).
-        let anchor = cx
-            .focus
-            .current
-            .filter(|k| k.entry == self.entry && self.focus_req.get().is_none())
-            .and_then(|k| self.right.index(k.elem))
-            .and_then(|i| match self.rows.borrow().get(i) {
-                Some(CItem::Comment { name, .. }) => Some((name.clone(), self.right.top(i)?)),
-                _ => None,
-            });
+        // The comment being read keeps its place on screen while comments come in above it.
+        let anchor = self
+            .reading(cx)
+            .and_then(|i| ctree::anchor(&self.rows.borrow(), i))
+            .and_then(|(i, name, under)| Some((name, self.right.top(i)?, under)));
         let rows = match (self.thread(cx), self.item(cx)) {
             (Some(t), it) => ctree::rows(t, it.map_or("", |i| i.post.author.as_str()), cx.views.store.username().unwrap_or_default(), self.since, &self.arrived_before),
             _ => vec![],
@@ -425,10 +419,12 @@ impl PostScreen {
         let w = self.right.col_w();
         let heights: Vec<f32> = rows.iter().map(|c| ctree::height(c, w)).collect();
         self.right.set_heights(&heights);
-        if let Some((name, was)) = anchor {
+        if let Some((name, was, under)) = anchor {
             if let Some(j) = rows.iter().position(|r| matches!(r, CItem::Comment { name: n, .. } if *n == name)) {
                 self.right.shift(self.right.top(j).unwrap_or(was) - was);
-                self.focus_req.set(Some(self.right.elem(j)));
+                let to = (j + under).min(rows.len() - 1);
+                self.right.reveal(to);
+                self.focus_req.set(Some(self.right.elem(to)));
             }
         }
         if !rows.is_empty() {
@@ -508,7 +504,6 @@ impl PostScreen {
         }
         let b = ChoiceBox::new(self.entry, i, options, CommentSort::ALL.iter().position(|s| *s == cur).unwrap_or(0), anchor);
         self.focus_req.set(Some(b.list.elem(b.current)));
-        ui::MENUS_OPEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.choice = Some(b);
     }
 
@@ -617,6 +612,12 @@ impl PostScreen {
         }
     }
 
+    /// The comment row focus is on, or on its way to.
+    fn reading(&self, cx: &Cx<'_, RdHost>) -> Option<usize> {
+        let e = self.focus_req.get().or_else(|| cx.focus.current.filter(|k| k.entry == self.entry).map(|k| k.elem));
+        e.and_then(|e| self.right.index(e))
+    }
+
     /// Focus the next new comment (or the one before), round the ends.
     fn jump_new(&self, forward: bool, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
         let flags: Vec<bool> = self.rows.borrow().iter().map(|r| matches!(r, CItem::Comment { new: true, .. })).collect();
@@ -648,7 +649,6 @@ impl PostScreen {
 
     fn close_choice(&mut self) {
         if let Some(b) = self.choice.take() {
-            ui::MENUS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             self.focus_req.set(Some(BAR_BASE + b.row as u32));
         }
     }
@@ -682,7 +682,6 @@ impl PostScreen {
     }
 }
 
-/// Opens a reddit.com link inside the app.
 /// Opens a post's media: a picture or gallery in the viewer, a video playing, a link its page.
 pub fn open_media(it: &PostItem, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
     let prefs = &cx.views.store.prefs;
@@ -707,6 +706,34 @@ pub fn open_media(it: &PostItem, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHos
     }
 }
 
+/// Opens a web address from post `post`: Reddit's own inside the app, a YouTube video in its app,
+/// a picture full screen, anything else as a page.
+pub fn open_link(url: &str, post: &str, fx: &mut Effects<'_, RdHost>) {
+    if let Some(link) = rd_core::listing::parse_reddit_link(url) {
+        return open_reddit_link(link, fx);
+    }
+    if let Some(id) = rd_core::media::youtube_id(url) {
+        return fx.push(Fx::App(RdFx::OpenYouTube(id)));
+    }
+    let file = rd_core::media::unwrap_media_url(url);
+    let picture = rd_core::media::inline_of(url).or_else(|| {
+        rd_core::media::is_picture_link(&file).then(|| rd_core::media::Inline {
+            link: url.into(),
+            still: file.clone(),
+            full: file.clone(),
+            gif: file.to_ascii_lowercase().contains(".gif").then(|| file.clone()),
+            mp4: None,
+            emote: false,
+        })
+    });
+    let arg = match picture {
+        Some(p) => RdArg::Pictures { post: post.to_string(), title: rd_core::media::host(&file), items: vec![p] },
+        None => RdArg::Link { url: url.to_string(), post: Some(post.to_string()) },
+    };
+    fx.push(Fx::Nav(NavOp::Push(arg)));
+}
+
+/// Opens a reddit.com link inside the app.
 pub fn open_reddit_link(link: rd_core::listing::RedditLink, fx: &mut Effects<'_, RdHost>) {
     use rd_core::listing::RedditLink;
     let arg = match link {
@@ -788,6 +815,18 @@ impl Machine<RdHost> for PostScreen {
                 self.jump_new(forward, cx, fx);
                 return Handled::Yes;
             }
+            if let Some(forward) = ctree::thread_key(ev) {
+                // From the post: to the comments.
+                let at = self.reading(cx);
+                let to = ctree::next_top(&self.rows.borrow(), at, forward);
+                if let Some(j) = to {
+                    self.landed.set(true);
+                    self.right.reveal_top(j);
+                    self.focus_req.set(Some(self.right.elem(j)));
+                    fx.invalidate(plx_machine::present::Provenance::Input);
+                }
+                return Handled::Yes;
+            }
         }
         match ev {
             ScreenEvent::Mount => {
@@ -855,7 +894,6 @@ impl Machine<RdHost> for PostScreen {
                 let e = *e;
                 if e >= ui::CHOICE_BASE {
                     if let Some(b) = self.choice.take() {
-                        ui::MENUS_OPEN.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
                         if let Some(i) = b.list.index(e, b.options.len()) {
                             self.pick_sort(i, cx, fx);
                         }
@@ -864,13 +902,15 @@ impl Machine<RdHost> for PostScreen {
                 } else if e >= BAR_BASE {
                     self.activate_bar((e - BAR_BASE) as usize, cx, fx);
                 } else if let Some(i) = self.right.index(e) {
-                    match self.comment_at(i) {
+                    let row = self.comment_at(i);
+                    match row.clone() {
                         Some(CItem::Comment { name, body, collapsed, .. }) => {
-                            // A comment with hidden spoilers reveals them first; then its links
-                            // (one opens, several are listed); one without links opens or closes.
-                            if body.contains(">!") && !self.revealed.borrow().contains(&name) {
+                            // A comment with hidden spoilers reveals them first; then its pictures
+                            // and links (one opens, several are listed); one without any opens or
+                            // closes.
+                            if !collapsed && body.contains(">!") && !self.revealed.borrow().contains(&name) {
                                 self.revealed.borrow_mut().insert(name);
-                            } else if collapsed || !ctree::follow_links(&self.key, &self.id, &name, &body, fx) {
+                            } else if !row.is_some_and(|c| ctree::open(&c, &self.key, &self.id, fx)) {
                                 fx.push(Fx::App(RdFx::ToggleComment { post: self.key.clone(), name }));
                             }
                         }
@@ -1249,6 +1289,7 @@ impl PostScreen {
                 // Just came in with a reload: a glow that fades.
                 glow: if *arrived { self.arrived_glow(name, now) } else { 0.0 },
                 target: self.target().as_ref() == Some(name),
+                cover: false,
                 revealed: self.revealed.borrow().contains(name),
                 loading: false,
                 clip: self.right.rect,
@@ -1258,6 +1299,7 @@ impl PostScreen {
                 focus: focused.then(|| self.right.focus_t(now)),
                 glow: 0.0,
                 target: false,
+                cover: false,
                 revealed: false,
                 loading: self.thread(cx).is_some_and(|t| t.loading_more.contains(id)),
                 clip: self.right.rect,
@@ -1343,15 +1385,17 @@ impl Screen<RdHost> for PostScreen {
         let hints = |base: &[common::Hint]| if new { common::with_hint(base, common::NEW_COMMENTS_HINT) } else { base.to_vec() };
         match focus {
             Some(e) if self.right.index(e).is_some() => {
-                let links = match self.right.index(e).and_then(|i| self.comment_at(i)) {
-                    Some(CItem::Comment { body, collapsed: false, .. }) => ctree::comment_links(&body).len(),
-                    _ => 0,
+                let base = hints(common::COMMENT_HINTS);
+                let at = self.right.index(e).and_then(|i| self.comment_at(i));
+                let spoiler = matches!(&at, Some(CItem::Comment { name, body, collapsed: false, .. }) if body.contains(">!") && !self.revealed.borrow().contains(name));
+                let ok = match at.map(|c| ctree::ok_action(&c, &self.id)) {
+                    _ if spoiler => Some("OK reveals the spoiler"),
+                    Some(ctree::Ok::Pictures(_)) => Some("OK shows it full screen"),
+                    Some(ctree::Ok::Link(_)) => Some("OK opens the link"),
+                    Some(ctree::Ok::List) => Some("OK lists the links"),
+                    _ => None,
                 };
-                let base = match links {
-                    0 => hints(common::COMMENT_HINTS),
-                    1 => common::with_hint(&hints(common::COMMENT_HINTS), (None, "OK opens the link")),
-                    _ => common::with_hint(&hints(common::COMMENT_HINTS), (None, "OK lists the links")),
-                };
+                let base = ok.map_or(base.clone(), |t| common::with_hint(&base, (None, t)));
                 common::key_hints(f.painter, f.measure, cx, 1080.0, &base)
             }
             Some(e) if self.left.index(e).is_some() => common::key_hints(f.painter, f.measure, cx, 1080.0, &hints(common::POST_HINTS)),

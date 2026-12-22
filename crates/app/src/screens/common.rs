@@ -102,14 +102,14 @@ pub const COMMENT_HINTS: &[Hint] = &[
     (Some(Color::Yellow), "Save"),
     (Some(Color::Blue), "Post \u{2194} comments"),
     (None, "\u{2190} parent"),
-    (None, "\u{2192} next thread"),
+    (None, "\u{2192} CH\u{25BC} next thread"),
     (None, "Hold OK: more"),
 ];
 pub const VIEWER_HINTS: &[Hint] = &[(Some(Color::Blue), "Comments"), (None, "OK zooms"), (None, "\u{2191}\u{2193} caption")];
 /// A comment on a profile: Blue (as OK) opens it in its post.
 pub const PROFILE_COMMENT_HINTS: &[Hint] = &[(Some(Color::Blue), "Open")];
-/// On a post page with new comments: CH▲ / CH▼ (◀◀ / ▶▶) jump between them.
-pub const NEW_COMMENTS_HINT: Hint = (None, "CH\u{25B2}\u{25BC} new comments");
+/// On a post page with new comments: ◀◀ / ▶▶ jump between them.
+pub const NEW_COMMENTS_HINT: Hint = (None, "\u{25C0}\u{25C0} \u{25B6}\u{25B6} new comments");
 
 /// `base` with `extra` right after its colour items (the first plain items to show).
 pub fn with_hint(base: &[Hint], extra: Hint) -> Vec<Hint> {

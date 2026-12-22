@@ -125,6 +125,7 @@ fn fetch(raw: &str) -> Result<(String, String)> {
                     v.split(';').next()?.trim().trim_matches('"').as_bytes(),
                 )
             })
+            .or_else(|| meta_charset(&bytes))
             .unwrap_or(encoding_rs::UTF_8);
         let text = charset.decode(&bytes).0;
         let body = if mime == "text/plain" {
@@ -312,9 +313,25 @@ pub fn load(url: &str, title: &str, post: Option<&str>) -> Result<Article> {
     let (url, html) = fetch(url)?;
     parse(&html, &url, title, false)
 }
+/// The encoding a page names in its own `<meta charset>` (or http-equiv) tag.
+fn meta_charset(html: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    let head = String::from_utf8_lossy(&html[..html.len().min(2048)]).to_ascii_lowercase();
+    let v = head.split_once("charset=")?.1.trim_start_matches(['"', '\'', ' ']);
+    let end = v.find(|c: char| !(c.is_ascii_alphanumeric() || "-_:.".contains(c))).unwrap_or(v.len());
+    encoding_rs::Encoding::for_label(&v.as_bytes()[..end])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn charset_from_the_page() {
+        let name = |h: &str| super::meta_charset(h.as_bytes()).map(|e| e.name());
+        assert_eq!(name("<head><meta charset=\"ISO-8859-2\">"), Some("ISO-8859-2"));
+        assert_eq!(name("<meta http-equiv='Content-Type' content='text/html; charset=windows-1251'>"), Some("windows-1251"));
+        assert_eq!(name("<head><title>x</title>"), None);
+    }
+
     #[test]
     fn extract() {
         let html = r#"<html><body><header>Brand</header><nav>Menu</nav><main><article><h1>A story</h1><p>This is the first paragraph, and it has a link to <a href="/more">further reading</a>. It contains useful information for anyone interested in the subject.</p><aside>Promotion</aside><h2>Second part</h2><p>Here is the second paragraph, with more detail and another sentence to keep.</p><pre>let n = 2;</pre></article></main><footer>Footer</footer></body></html>"#;

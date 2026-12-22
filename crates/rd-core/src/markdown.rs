@@ -99,6 +99,14 @@ fn closing(s: &str, delim: &str) -> Option<usize> {
     let mut from = 0;
     while let Some(i) = s[from..].find(delim) {
         let mut at = from + i;
+        // "*" does not close on the "**" of bold text inside it.
+        if delim == "*" || delim == "_" {
+            let run = s[at..].len() - s[at..].trim_start_matches(delim).len();
+            if run == 2 || run > 2 && s[..at].ends_with(char::is_whitespace) {
+                from = at + run;
+                continue;
+            }
+        }
         if at > 0 && !s[..at].ends_with(char::is_whitespace) && !s[..at].ends_with('\\') {
             // In a longer run ("***" closing "**" around an inner "*"), the outer closes last.
             let c = delim.chars().next().unwrap_or(' ');
@@ -259,7 +267,8 @@ fn run(s: &str, style: u8, link: Option<&str>, out: &mut Vec<Span>) {
             let e = url_end(rest);
             if e > 8 {
                 flush(out, text_start, i);
-                push(out, &rest[..e], style, Some(&rest[..e]));
+                let url = unescape_url(&rest[..e]);
+                push(out, &url, style, Some(&url));
                 i += e;
                 text_start = i;
                 continue;
@@ -285,6 +294,18 @@ fn run(s: &str, style: u8, link: Option<&str>, out: &mut Vec<Span>) {
         let _ = b;
     }
     flush(out, text_start, s.len());
+}
+
+/// An address without the backslashes Reddit's editor puts before `_`, `(` and the like.
+fn unescape_url(u: &str) -> String {
+    let mut out = String::with_capacity(u.len());
+    let mut it = u.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\\' || !it.peek().is_some_and(char::is_ascii_punctuation) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// `[text](url)` at the start of `s`: (text, url, bytes used).
@@ -333,7 +354,7 @@ fn md_link(s: &str) -> Option<(&str, String, usize)> {
     let url = if url.starts_with("/r/") || url.starts_with("/u/") || url.starts_with("/user/") {
         format!("https://www.reddit.com{url}")
     } else {
-        url.to_string()
+        unescape_url(url)
     };
     Some((&s[1..close], url, close + 1 + end + 1))
 }
@@ -388,7 +409,10 @@ fn is_rule(t: &str) -> bool {
 }
 
 fn table_cells(line: &str) -> Vec<String> {
-    let t = line.trim().trim_start_matches('|').trim_end_matches('|');
+    // One pipe a side: "||a|" starts with an empty cell.
+    let t = line.trim();
+    let t = t.strip_prefix('|').unwrap_or(t);
+    let t = t.strip_suffix('|').unwrap_or(t);
     t.split('|').map(|c| c.trim().to_string()).collect()
 }
 
@@ -437,7 +461,8 @@ fn blocks(lines: &[&str]) -> Vec<Block> {
             continue;
         }
         // Fenced code.
-        if t.starts_with("```") || t.starts_with("~~~") {
+        // ("```code```" on one line is code inside a paragraph.)
+        if t.starts_with("```") && !t.trim_start_matches('`').contains('`') || t.starts_with("~~~") {
             end_para(&mut para, &mut out);
             let fence = &t[..3];
             let mut code = Vec::new();
@@ -633,6 +658,23 @@ pub fn links(blocks: &[Block]) -> Vec<(String, String)> {
 mod tests {
     /// Short mixes of markup and multi-byte characters never panic (a matched emphasis followed
     /// by a no-break space used to step into the middle of it).
+    #[test]
+    fn reddit_oddities() {
+        let text = |md: &str| match &parse(md)[0] {
+            Block::Para(s) => s.iter().map(|x| x.text.clone()).collect::<String>(),
+            b => panic!("{b:?}"),
+        };
+        assert_eq!(text("*this is **very** important*"), "this is very important");
+        assert_eq!(text("*a **b***"), "a b");
+        let b = parse("```let x = 1;```\n\nThis works");
+        assert!(b.len() == 2 && b.iter().all(|b| matches!(b, Block::Para(_))), "{b:?}");
+        assert!(matches!(&parse("```\ncode\n```")[0], Block::Code(c) if c == "code"));
+        assert_eq!(table_cells("||2023|2024|"), ["", "2023", "2024"]);
+        let url = |md: &str| links(&parse(md))[0].0.clone();
+        assert_eq!(url(r"[M](https://en.wikipedia.org/wiki/M_\(planet\))"), "https://en.wikipedia.org/wiki/M_(planet)");
+        assert_eq!(url(r"https://en.wikipedia.org/wiki/Foo\_bar"), "https://en.wikipedia.org/wiki/Foo_bar");
+    }
+
     #[test]
     fn no_panic_on_multibyte_after_markup() {
         let atoms = ["\u{a0}", "*", "**", "_", "~~", "^", "(", ")", "[", "]", "!", "<", ">", "`", "\\", "a", " ", "r/", "http://x.y", "é", "&nbsp;", "."];

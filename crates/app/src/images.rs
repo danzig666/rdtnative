@@ -28,11 +28,15 @@ fn max_size(srv: u16) -> (u32, u32) {
     }
 }
 
+/// How long after a failed download a picture is asked for again.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
     Queued,
     Ready,
-    Failed,
+    /// Until when it is not asked for again (`None`: it never works).
+    Failed(Option<std::time::Instant>),
 }
 
 #[derive(Default)]
@@ -55,7 +59,10 @@ impl Thumbs {
     fn request(&self, srv: u16, url: &str) -> (PosterKey, Status, bool) {
         let mut st = self.st.lock().unwrap();
         if let Some(&(k, s)) = st.by_url.get(&(srv, url.to_string())) {
-            return (k, s, false);
+            // A lost connection or a busy server: once in a while, again.
+            if !matches!(s, Status::Failed(Some(t)) if std::time::Instant::now() >= t) {
+                return (k, s, false);
+            }
         }
         st.next += 1;
         let k = PosterKey(st.next);
@@ -91,9 +98,13 @@ impl Thumbs {
             };
             let result = fetch(&http, &url, max_size(srv));
             let mut st = self.st.lock().unwrap();
-            let ok = result.is_ok();
+            let status = match &result {
+                Ok(_) => Status::Ready,
+                Err(PosterError::Decode) => Status::Failed(None),
+                Err(_) => Status::Failed(Some(std::time::Instant::now() + RETRY)),
+            };
             if let Some(e) = st.by_url.get_mut(&(srv, url)) {
-                e.1 = if ok { Status::Ready } else { Status::Failed };
+                e.1 = status;
             }
             st.done.push(PosterReady { key, result });
             drop(st);
@@ -122,7 +133,8 @@ fn fetch(http: &reqwest::blocking::Client, url: &str, max: (u32, u32)) -> Result
         .send()
         .and_then(|r| r.error_for_status())
         .and_then(|r| r.bytes())
-        .map_err(|_| PosterError::Fetch)?;
+        // One that is gone stays gone; anything else may work later.
+        .map_err(|e| if e.status().is_some_and(|s| matches!(s.as_u16(), 400..=410)) { PosterError::Decode } else { PosterError::Fetch })?;
     let (w, h, rgba) = plx_gfx::img::img_decode_owned(&bytes).ok_or(PosterError::Decode)?;
     let (w, h, rgba) = downscale(w, h, rgba, max);
     Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() })
@@ -130,9 +142,14 @@ fn fetch(http: &reqwest::blocking::Client, url: &str, max: (u32, u32)) -> Result
 
 /// Box-filter downscale by an integer factor so the picture fits `max`.
 fn downscale(w: u32, h: u32, rgba: Vec<u8>, max: (u32, u32)) -> (u32, u32, Vec<u8>) {
+    shrunk(w, h, &rgba, max).unwrap_or((w, h, rgba))
+}
+
+/// `rgba` made smaller by an integer factor to fit `max`; `None` when it fits as it is.
+pub fn shrunk(w: u32, h: u32, rgba: &[u8], max: (u32, u32)) -> Option<(u32, u32, Vec<u8>)> {
     let f = w.div_ceil(max.0).max(h.div_ceil(max.1)).max(1);
     if f == 1 || w < f || h < f {
-        return (w, h, rgba);
+        return None;
     }
     let (nw, nh) = (w / f, h / f);
     let mut out = vec![0u8; (nw * nh * 4) as usize];
@@ -154,7 +171,7 @@ fn downscale(w: u32, h: u32, rgba: Vec<u8>, max: (u32, u32)) -> (u32, u32, Vec<u
             }
         }
     }
-    (nw, nh, out)
+    Some((nw, nh, out))
 }
 
 impl tex::Source for Thumbs {
@@ -178,12 +195,12 @@ impl tex::Source for Thumbs {
         Warm::Known
     }
     fn failed(&self, srv: u16, path: &str, _w: i32, _h: i32, _png: bool) -> bool {
-        self.st.lock().unwrap().by_url.get(&(srv, path.to_string())).is_some_and(|e| e.1 == Status::Failed)
+        self.st.lock().unwrap().by_url.get(&(srv, path.to_string())).is_some_and(|e| matches!(e.1, Status::Failed(_)))
     }
     fn unresident(&self, key: PosterKey, _refused: bool) {
         // Evicted: forget it so a later draw fetches again. A failed fetch stays known as failed
         // (forgetting it would download it again on every draw, forever).
-        self.st.lock().unwrap().by_url.retain(|_, v| v.0 != key || v.1 == Status::Failed);
+        self.st.lock().unwrap().by_url.retain(|_, v| v.0 != key || matches!(v.1, Status::Failed(_)));
     }
     fn idle(&self) -> bool {
         let st = self.st.lock().unwrap();
@@ -213,6 +230,7 @@ impl Uploader for GfxUploader {
 
 /// Called from the Rig's per-frame `prepare`.
 pub fn prepare(b: &mut Budget, present: &mut Present) {
+    crate::anim::prepare();
     tex::prepare(b, &mut GfxUploader, &mut PresentHandle(present), crate::now_us);
 }
 

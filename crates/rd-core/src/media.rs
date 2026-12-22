@@ -204,12 +204,62 @@ pub fn metadata_still(m: &Value, want_w: u32) -> Option<String> {
     pick(&sizes, want_w).map(|p| p.url)
 }
 
-/// `body` with each picture it embeds from its `media_metadata` (`![img](<id>)`,
-/// `![gif](giphy|<id>|downsized)`) pointing at a still of it, so it shows as a linked picture.
-/// Emotes stay as they are.
-pub fn resolve_embeds(body: &str, meta: &Value) -> String {
+/// A picture, GIF or emote a comment shows under its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inline {
+    /// Its address as the comment's text has it.
+    pub link: String,
+    /// A still about a comment's width.
+    pub still: String,
+    /// The largest still the TV can decode, for the full screen.
+    pub full: String,
+    /// The GIF file, when it moves.
+    pub gif: Option<String>,
+    /// The same as a video, for a GIF too big to animate as a file.
+    pub mp4: Option<String>,
+    /// A small emote rather than a picture.
+    pub emote: bool,
+}
+
+fn giphy(link: &str, id: &str, still: Option<String>) -> Inline {
+    let at = |f: &str| format!("https://media.giphy.com/media/{id}/{f}");
+    let still = still.unwrap_or_else(|| at("200_s.gif"));
+    Inline { link: link.into(), full: still.clone(), still, gif: Some(at("giphy-downsized.gif")), mp4: Some(at("giphy.mp4")), emote: false }
+}
+
+/// One `media_metadata` entry called `key` as inline media.
+fn metadata_inline(key: &str, m: &Value) -> Option<Inline> {
+    let s = &m["s"];
+    let text = |v: &Value| v.as_str().filter(|s| !s.is_empty()).map(unescape);
+    let still = metadata_still(m, 640);
+    if let Some(id) = key.strip_prefix("giphy|").and_then(|k| k.split('|').next()).filter(|id| is_id(id)) {
+        let link = still.clone().unwrap_or_else(|| format!("https://media.giphy.com/media/{id}/200_s.gif"));
+        return Some(giphy(&link, id, still));
+    }
+    let gif = text(&s["gif"]);
+    let still = still.or_else(|| gif.clone())?;
+    let full = metadata_still(m, 1920).unwrap_or_else(|| still.clone());
+    // An emote's own file moves when it is a GIF.
+    let emote = key.starts_with("emote|");
+    let gif = gif.or_else(|| (emote && path_of(&still).ends_with(".gif")).then(|| still.clone()));
+    Some(Inline { link: still.clone(), still, full, gif, mp4: text(&s["mp4"]), emote })
+}
+
+fn is_id(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn path_of(url: &str) -> String {
+    url.split(['?', '#']).next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// `body` with each picture, GIF and emote it embeds from its `media_metadata` (`![img](<id>)`,
+/// `![gif](giphy|<id>|downsized)`, `![img](emote|<pack>|<id>)`) pointing at a still of it, and
+/// what those are.
+pub fn resolve_embeds(body: &str, meta: &Value) -> (String, Vec<Inline>) {
+    let mut found: Vec<Inline> = Vec::new();
     if !meta.is_object() || !body.contains("![") {
-        return body.to_string();
+        return (body.to_string(), found);
     }
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
@@ -218,10 +268,10 @@ pub fn resolve_embeds(body: &str, meta: &Value) -> String {
         let tail = &rest[at..];
         let Some((label_end, close)) = tail.find("](").and_then(|l| tail[l..].find(')').map(|c| (l, l + c))) else {
             out.push_str(tail);
-            return out;
+            return (out, found);
         };
         let key = &tail[label_end + 2..close];
-        let found = (!key.starts_with("emote|") && !key.contains("://"))
+        let inline = (!key.contains("://"))
             .then(|| {
                 // GIPHY keys are "giphy|<id>"; the body may add "|downsized".
                 let mut k = key;
@@ -233,19 +283,159 @@ pub fn resolve_embeds(body: &str, meta: &Value) -> String {
                 }
             })
             .flatten()
-            .and_then(|k| metadata_still(&meta[k], 640));
-        match found {
-            Some(url) => {
+            .and_then(|k| metadata_inline(k, &meta[k]));
+        match inline {
+            Some(m) => {
                 out.push_str(&tail[..label_end + 2]);
-                out.push_str(&url);
+                out.push_str(&m.link);
                 out.push(')');
+                if !found.iter().any(|f| f.link == m.link) {
+                    found.push(m);
+                }
             }
             None => out.push_str(&tail[..=close]),
         }
         rest = &tail[close + 1..];
     }
     out.push_str(rest);
+    (out, found)
+}
+
+/// The inline media a bare address stands for: a Reddit or Imgur upload, a GIPHY or Tenor GIF.
+pub fn inline_of(link: &str) -> Option<Inline> {
+    let url = unwrap_media_url(link);
+    let (h, path) = (host(&url), path_of(&url));
+    let still = |u: String, gif: Option<String>, mp4: Option<String>| Some(Inline { link: link.into(), full: u.clone(), still: u, gif, mp4, emote: false });
+    let picture = [".jpg", ".jpeg", ".png", ".webp"].iter().any(|e| path.ends_with(e));
+    match h.as_str() {
+        "i.redd.it" | "preview.redd.it" | "external-preview.redd.it" if picture => still(url, None, None),
+        "i.redd.it" if path.ends_with(".gif") => still(url.clone(), Some(url), None),
+        "preview.redd.it" | "external-preview.redd.it" if path.ends_with(".gif") => {
+            // The upload itself is on i.redd.it: "title-words-v0-<id>.gif" is <id>.gif there.
+            let file = url.split(['?', '#']).next().unwrap_or("").rsplit(['/', '-']).next().unwrap_or("").to_string();
+            let original = (h == "preview.redd.it").then(|| format!("https://i.redd.it/{file}"));
+            if ["format=png", "format=pjpg", "format=jpg"].iter().any(|f| url.contains(f)) {
+                still(url, original, None)
+            } else if url.contains("format=mp4") {
+                still(original.clone()?, original, Some(url))
+            } else {
+                still(url.clone(), Some(url), None)
+            }
+        }
+        "i.imgur.com" | "imgur.com" | "m.imgur.com" | "www.imgur.com" => match imgur(&url)? {
+            Media::Image(p) => still(p.url, None, None),
+            Media::Video(v) => {
+                let mp4 = v.mp4?;
+                still(v.poster?.url, Some(mp4.replace(".mp4", ".gif")), Some(mp4))
+            }
+            _ => None,
+        },
+        _ if h == "giphy.com" || h.ends_with(".giphy.com") => {
+            // giphy.com/gifs/<words>-<id>, media1.giphy.com/media/[v1.<token>/]<id>/giphy.gif,
+            // i.giphy.com/<id>.gif
+            let rest = url.split("://").nth(1)?.split(['?', '#']).next()?;
+            let seg: Vec<&str> = rest.split('/').skip(1).filter(|s| !s.is_empty() && !s.starts_with("v1.")).collect();
+            let id = match seg.as_slice() {
+                ["gifs" | "embed" | "stickers", s, ..] => s.rsplit('-').next()?,
+                ["media", id, ..] => id,
+                [file] if h == "i.giphy.com" => file.split('.').next()?,
+                _ => return None,
+            };
+            is_id(id).then(|| giphy(link, id, None))
+        }
+        "media.tenor.com" | "c.tenor.com" | "media1.tenor.com" if path.ends_with(".gif") => still(url.clone(), Some(url), None),
+        _ => None,
+    }
+}
+
+/// How many pictures and emotes a comment shows; more stay links.
+const MAX_INLINE: usize = 4;
+const MAX_EMOTES: usize = 8;
+
+/// The pictures, GIFs and emotes comment text `body` shows, in order; `embeds` are its uploads.
+pub fn inline_media(body: &str, embeds: &[Inline]) -> Vec<Inline> {
+    if embeds.is_empty() && !["redd.it/", "imgur.com/", "giphy.com/", "tenor.com/"].iter().any(|h| body.contains(h)) {
+        return Vec::new();
+    }
+    let (mut pics, mut emotes) = (0, 0);
+    let mut out: Vec<Inline> = Vec::new();
+    for (u, _) in crate::markdown::links(&crate::markdown::parse(body)) {
+        let Some(m) = embeds.iter().find(|e| e.link == u).cloned().or_else(|| inline_of(&u)) else { continue };
+        let (n, max) = if m.emote { (&mut emotes, MAX_EMOTES) } else { (&mut pics, MAX_INLINE) };
+        if *n < max && !out.iter().any(|o| o.still == m.still) {
+            *n += 1;
+            out.push(m);
+        }
+    }
     out
+}
+
+/// `body` without the addresses of `media`, which is shown under it. The words of a link to a
+/// picture stay ("look [here](…)" reads "look here").
+pub fn text_without(body: &str, media: &[Inline]) -> String {
+    let mut out = body.to_string();
+    for m in media {
+        // As the text may spell it: with entities, and with the escapes Reddit's editor adds.
+        let amp = m.link.replace('&', "&amp;");
+        for raw in [amp.replace('_', "\\_"), m.link.replace('_', "\\_"), amp, m.link.clone()] {
+            let mut from = 0;
+            while let Some(at) = out[from..].find(&raw).map(|i| i + from) {
+                let end = at + raw.len();
+                let (before, after) = (&out[..at], &out[end..]);
+                // Part of a longer address: another link.
+                if after.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '/' | '?' | '&' | '=' | '%' | '_' | '-')) {
+                    from = end;
+                    continue;
+                }
+                let (start, stop, keep) = if before.ends_with("](") {
+                    let open = before[..at - 2].rfind('[').unwrap_or(at - 2);
+                    let image = out[..open].ends_with('!');
+                    let label = out[(open + 1).min(at - 2)..at - 2].to_string();
+                    let close = after.find(')').map_or(end, |c| end + c + 1);
+                    let keep = if image || label.contains("://") { String::new() } else { label };
+                    (if image { open - 1 } else { open }, close, keep)
+                } else if before.ends_with('<') && after.starts_with('>') {
+                    (at - 1, end + 1, String::new())
+                } else {
+                    (at, end, String::new())
+                };
+                if keep.is_empty() {
+                    from = cut(&mut out, start, stop);
+                } else {
+                    out.replace_range(start..stop, &keep);
+                    from = start + keep.len();
+                }
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Removes `out[start..stop]` with the markup that was only around it: emphasis, brackets, and the
+/// mark of a list item or quote that is empty without it. Returns where the text goes on.
+fn cut(out: &mut String, mut start: usize, mut stop: usize) -> usize {
+    while let Some((a, b)) = [("**", "**"), ("__", "__"), ("~~", "~~"), ("*", "*"), ("_", "_"), ("(", ")")]
+        .iter()
+        .find(|(a, b)| out[..start].ends_with(a) && out[stop..].starts_with(b))
+    {
+        start -= a.len();
+        stop += b.len();
+    }
+    out.replace_range(start..stop, "");
+    let from = out[..start].rfind('\n').map_or(0, |i| i + 1);
+    let to = out[start..].find('\n').map_or(out.len(), |i| start + i);
+    let left = out[from..to].trim();
+    let number = left.strip_suffix(['.', ')']).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    if number || !left.is_empty() && left.chars().all(|c| matches!(c, '*' | '-' | '+' | '>' | ' ')) {
+        out.replace_range(from..to, "");
+        return from;
+    }
+    start
+}
+
+/// A web address of a picture file (any site).
+pub fn is_picture_link(url: &str) -> bool {
+    is_image_url(url) || path_of(url).ends_with(".gif")
 }
 
 fn gallery_ids(d: &Value) -> Vec<String> {
@@ -511,7 +701,7 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -604,12 +794,64 @@ mod tests {
             "abc123": {"e":"Image","p":[{"u":"https://preview.redd.it/abc123.png?width=640&amp;s=1","x":640,"y":480}],"s":{"u":"https://preview.redd.it/abc123.png?width=4000&amp;s=2","x":4000,"y":3000}},
             "giphy|g1": {"e":"AnimatedImage","p":[{"u":"https://external-preview.redd.it/g.gif?width=200&amp;format=png8&amp;s=3","x":200,"y":150}],"s":{"gif":"https://giphy.com/g1.gif","x":480,"y":360}}});
         let body = "pic ![img](abc123) gif ![gif](giphy|g1|downsized) emote ![img](emote|t5_x|9) url ![img](https://i.redd.it/z.png) gone ![img](nope)";
+        let (text, media) = resolve_embeds(body, &meta);
         assert_eq!(
-            resolve_embeds(body, &meta),
+            text,
             "pic ![img](https://preview.redd.it/abc123.png?width=640&s=1) gif ![gif](https://external-preview.redd.it/g.gif?width=200&format=png8&s=3) emote ![img](emote|t5_x|9) url ![img](https://i.redd.it/z.png) gone ![img](nope)"
         );
-        assert_eq!(resolve_embeds("no ![ end", &meta), "no ![ end");
-        assert_eq!(resolve_embeds(body, &Value::Null), body);
+        assert_eq!(media.len(), 2);
+        assert_eq!(media[1].gif.as_deref(), Some("https://media.giphy.com/media/g1/giphy-downsized.gif"));
+        let shown = inline_media(&text, &media);
+        assert_eq!(shown.len(), 3);
+        assert_eq!(text_without(&text, &shown), "pic  gif  emote ![img](emote|t5_x|9) url  gone ![img](nope)");
+        assert_eq!(resolve_embeds("no ![ end", &meta).0, "no ![ end");
+        assert_eq!(resolve_embeds(body, &Value::Null).0, body);
+        let emote = json!({"emote|free|up": {"e":"AnimatedImage","s":{"gif":"https://www.redditstatic.com/up.gif","x":60,"y":60},"t":"emoji"}});
+        let (text, media) = resolve_embeds("nice ![img](emote|free|up)", &emote);
+        assert!(media[0].emote && media[0].gif.is_some());
+        assert_eq!(text_without(&text, &inline_media(&text, &media)), "nice");
+    }
+
+    #[test]
+    fn inline_media_from_links() {
+        let gif = |u: &str| inline_of(u).and_then(|m| m.gif);
+        assert_eq!(gif("https://i.imgur.com/Ab12.gifv").as_deref(), Some("https://i.imgur.com/Ab12.gif"));
+        assert_eq!(gif("https://preview.redd.it/my-cat-v0-x1y2.gif?width=300&format=png8&s=1").as_deref(), Some("https://i.redd.it/x1y2.gif"));
+        for u in ["https://giphy.com/gifs/cat-funny-Xy12", "https://media2.giphy.com/media/v1.Y2lk/Xy12/giphy.gif", "https://i.giphy.com/Xy12.gif"] {
+            assert_eq!(gif(u).as_deref(), Some("https://media.giphy.com/media/Xy12/giphy-downsized.gif"), "{u}");
+        }
+        for u in ["https://imgur.com/a/Ab12", "https://example.com/x.png", "https://giphy.com/search/cat"] {
+            assert_eq!(inline_of(u), None, "{u}");
+        }
+        assert!(inline_of("https://i.redd.it/a.png").unwrap().gif.is_none());
+    }
+
+    #[test]
+    fn text_keeps_what_is_not_the_picture() {
+        let strip = |b: &str| text_without(b, &inline_media(b, &[]));
+        let pic = "https://preview.redd.it/ubu35.png?width=997&amp;format=png&amp;s=195249";
+        assert_eq!(strip(&format!("{pic}\n\nAlso, new sweatshirts")), "Also, new sweatshirts");
+        assert_eq!(strip("Look [here](https://i.redd.it/abc.jpg) now"), "Look here now");
+        assert_eq!(strip("![img](https://i.redd.it/abc.jpg)"), "");
+        assert_eq!(strip("<https://i.redd.it/abc.jpg>"), "");
+        assert_eq!(strip("https://i.redd.it/a.jpg https://i.redd.it/a.jpg?x=1"), "");
+        assert_eq!(strip("https://example.com/page stays"), "https://example.com/page stays");
+        // Nothing of the markup around it stays.
+        for b in ["* https://i.redd.it/a.jpg", "**https://i.redd.it/a.jpg**", "> https://i.redd.it/a.jpg", "1. https://i.redd.it/a.jpg"] {
+            assert_eq!(strip(b), "", "{b}");
+        }
+        assert_eq!(strip("Source (https://i.redd.it/a.jpg)"), "Source");
+        assert_eq!(strip("- one\n- https://i.redd.it/a.jpg\n- two"), "- one\n\n- two");
+        assert_eq!(strip(r"https://preview.redd.it/a\_b.png?auto=webp"), "");
+    }
+
+    #[test]
+    fn odd_percent_signs_do_not_panic() {
+        for u in ["x%\u{20ac}.png", "x%a\u{20ac}", "%", "%4", "%zz"] {
+            inline_of(&format!("https://www.reddit.com/media?url=https://i.redd.it/{u}"));
+            unwrap_media_url(&format!("https://www.reddit.com/media?url={u}"));
+        }
+        assert_eq!(percent_decode("a%20b%c3%a9"), "a b\u{e9}");
     }
 
     #[test]

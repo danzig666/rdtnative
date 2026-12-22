@@ -696,7 +696,7 @@ Upvote	Felszavazás	Aufwerten	Votar a favor	Voter pour	За
 Hold OK: more	OK nyomva tartva: továbbiak	OK halten: mehr	Mantén OK: más	Maintenir OK : plus	Удерживать OK: ещё
 Post ↔ comments	Bejegyzés ↔ hozzászólások	Beitrag ↔ Kommentare	Publicación ↔ comentarios	Publication ↔ commentaires	Пост ↔ комментарии
 ← parent	← szülő	← übergeordnet	← superior	← parent	← родительский
-→ next thread	→ következő szál	→ nächster Strang	→ siguiente hilo	→ fil suivant	→ следующая ветка
+→ CH▼ next thread	→ CH▼ következő szál	→ CH▼ nächster Strang	→ CH▼ siguiente hilo	→ CH▼ fil suivant	→ CH▼ следующая ветка
 ↑↓ caption	↑↓ felirat	↑↓ Bildtext	↑↓ pie de foto	↑↓ légende	↑↓ подпись
 OK zooms	OK: nagyítás	OK: zoomen	OK: ampliar	OK : zoomer	OK: увеличить
 arrows move	nyilak: mozgatás	Pfeile: verschieben	flechas: mover	flèches : déplacer	стрелки: сдвиг
@@ -717,7 +717,7 @@ Try other words, or another sort.	Próbálj más szavakat vagy más rendezést.	
 Couldn't load more · press Down to try again	Nem sikerült többet betölteni · a Le gomb újrapróbálja	Weitere konnten nicht geladen werden · Runter versucht es erneut	No se pudo cargar más · pulsa Abajo para reintentar	Impossible de charger la suite · Bas pour réessayer	Не удалось загрузить ещё · нажмите «Вниз», чтобы повторить
 Updated {} ago	Frissítve {} ezelőtt	Vor {} aktualisiert	Actualizado hace {}	Mis à jour il y a {}	Обновлено {} назад
 This post has no picture or video the TV can show. Scan the code to open the post on a phone.	Ennek a bejegyzésnek nincs olyan képe vagy videója, amelyet a TV meg tud jeleníteni. Olvasd be a kódot, hogy telefonon nyisd meg.	Dieser Beitrag hat kein Bild und kein Video, das der Fernseher zeigen kann. Scanne den Code, um ihn auf dem Handy zu öffnen.	Esta publicación no tiene imagen ni vídeo que el televisor pueda mostrar. Escanea el código para abrirla en el móvil.	Cette publication n'a ni image ni vidéo que le téléviseur puisse afficher. Scannez le code pour l'ouvrir sur un téléphone.	В этом посте нет картинки или видео, которые может показать телевизор. Отсканируйте код, чтобы открыть пост на телефоне.
-CH▲▼ new comments	CH▲▼ új hozzászólások	CH▲▼ neue Kommentare	CH▲▼ comentarios nuevos	CH▲▼ nouveaux commentaires	CH▲▼ новые комментарии
+◀◀ ▶▶ new comments	◀◀ ▶▶ új hozzászólások	◀◀ ▶▶ neue Kommentare	◀◀ ▶▶ comentarios nuevos	◀◀ ▶▶ nouveaux commentaires	◀◀ ▶▶ новые комментарии
 The phone link expired	A telefonos hivatkozás lejárt	Der Handy-Link ist abgelaufen	El enlace del teléfono ha caducado	Le lien du téléphone a expiré	Ссылка для телефона истекла
 Reply sent	Válasz elküldve	Antwort gesendet	Respuesta enviada	Réponse envoyée	Ответ отправлен
 You have reached the end	Elérted a végét	Du bist am Ende angekommen	Has llegado al final	Vous êtes arrivé à la fin	Вы дошли до конца
@@ -789,3 +789,10 @@ Same as the TV	A tévével azonos	Wie der Fernseher	Igual que la TV	Comme le té
 The language of the app's own texts. Posts and comments stay as written.	Az alkalmazás saját szövegeinek nyelve. A bejegyzések és a hozzászólások eredeti nyelvükön maradnak.	Die Sprache der App-eigenen Texte. Beiträge und Kommentare bleiben, wie sie geschrieben wurden.	El idioma de los textos de la app. Las publicaciones y los comentarios se quedan como se escribieron.	La langue des textes de l'app. Les publications et les commentaires restent tels qu'ils ont été écrits.	Язык текстов самого приложения. Посты и комментарии остаются как написаны.
 Recent subreddits	Legutóbbi subredditek	Zuletzt besuchte Subreddits	Subreddits recientes	Subreddits récents	Недавние сабреддиты
 Clear the list	Lista törlése	Liste leeren	Borrar la lista	Effacer la liste	Очистить список
+Moving GIFs in comments	Mozgó GIF-ek a hozzászólásokban	Bewegte GIFs in Kommentaren	GIF animados en los comentarios	GIF animés dans les commentaires	Анимация GIF в комментариях
+Play GIFs and moving emotes right in the comments. Off shows a still; OK still plays it full screen.	A GIF-ek és mozgó emotikonok lejátszása a hozzászólásokban. Kikapcsolva állókép látszik; az OK teljes képernyőn így is lejátssza.	GIFs und bewegte Emotes direkt in den Kommentaren abspielen. Aus zeigt ein Standbild; OK spielt es weiterhin im Vollbild ab.	Reproduce los GIF y emotes animados en los comentarios. Desactivado muestra una imagen fija; OK los reproduce a pantalla completa.	Lit les GIF et emotes animés dans les commentaires. Désactivé, une image fixe s'affiche ; OK les lit toujours en plein écran.	Воспроизводить GIF и анимированные эмоции прямо в комментариях. Если выключено, видна неподвижная картинка; OK всё равно откроет её на весь экран.
+OK shows it full screen	OK: teljes képernyő	OK zeigt es im Vollbild	OK: pantalla completa	OK : plein écran	OK: на весь экран
+OK opens the link	OK: link megnyitása	OK öffnet den Link	OK abre el enlace	OK ouvre le lien	OK открывает ссылку
+OK lists the links	OK: linkek listája	OK zeigt die Links	OK muestra los enlaces	OK affiche les liens	OK показывает ссылки
+Pictures	Képek	Bilder	Imágenes	Images	Картинки
+OK reveals the spoiler	OK: spoiler felfedése	OK zeigt den Spoiler	OK revela el spoiler	OK révèle le spoiler	OK покажет спойлер

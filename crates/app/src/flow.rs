@@ -156,6 +156,13 @@ impl Flow {
         self.set_target(t);
     }
 
+    /// Scrolls item `i` to the top of the view, to read on from there.
+    pub fn reveal_top(&self, i: usize) {
+        if let Some(y) = self.top(i) {
+            self.set_target(y - self.margin.min(20.0));
+        }
+    }
+
     /// Item `i` is in the last row.
     pub fn last_row(&self, i: usize) -> bool {
         let (n, cols) = (self.len(), self.cols.max(1));
