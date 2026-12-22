@@ -1133,6 +1133,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4754a1731458af0443709c9667302793d3f63cc90ec4ba4c8259f2b9515478e5"
 
 [[package]]
+name = "jpeg-decoder"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1729,12 +1735,14 @@ dependencies = [
  "cc",
  "gif",
  "image",
+ "jpeg-decoder",
  "libc",
  "plx_base",
  "plx_gfx",
  "plx_machine",
  "plx_platform",
  "plx_ui",
+ "png",
  "rd-core",
  "rd-phone",
  "reqwest",

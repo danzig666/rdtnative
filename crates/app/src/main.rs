@@ -6,6 +6,7 @@
 
 mod accounts;
 mod anim;
+mod bigpic;
 mod awake;
 mod crashtrace; // fatal-signal tracer -> /tmp/rdtnative/crash.log (see `cargo xtask crash`)
 mod edge;

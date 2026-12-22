@@ -135,6 +135,13 @@ fn fetch(http: &reqwest::blocking::Client, url: &str, max: (u32, u32)) -> Result
         .and_then(|r| r.bytes())
         // One that is gone stays gone; anything else may work later.
         .map_err(|e| if e.status().is_some_and(|s| matches!(s.as_u16(), 400..=410)) { PosterError::Decode } else { PosterError::Fetch })?;
+    if let Some(big) = crate::bigpic::decode(&bytes, max) {
+        let (w, h, rgba) = big.map_err(|e| {
+            crate::log(&format!("img: big picture not shown: {e}"));
+            PosterError::Decode
+        })?;
+        return Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() });
+    }
     let (w, h, rgba) = plx_gfx::img::img_decode_owned(&bytes).ok_or(PosterError::Decode)?;
     let (w, h, rgba) = downscale(w, h, rgba, max);
     Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() })
