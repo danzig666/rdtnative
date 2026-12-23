@@ -597,6 +597,7 @@ impl FeedScreen {
         if !st.prefs.recent_subs.is_empty() {
             v.push(NavItem::Recent);
         }
+        v.push(NavItem::Feed(Feed::History));
         if let Some(u) = st.username() {
             v.push(NavItem::CustomFeeds);
             v.push(NavItem::Feed(Feed::User(u.to_string(), UserTab::Saved)));
@@ -628,6 +629,7 @@ impl FeedScreen {
             NavItem::Feed(Feed::Multi(_)) => Row::new("All favourites").icon(Icon::Library).active(active),
             NavItem::Feed(Feed::User(_, UserTab::Saved)) => Row::new("Saved").icon(Icon::Star).active(active),
             NavItem::Feed(Feed::User(_, _)) => Row::new("My posts").icon(Icon::User).active(active),
+            NavItem::Feed(Feed::History) => Row::new("Recently opened").icon(Icon::Clock).active(active),
             NavItem::Feed(f) => Row::new(f.title()).icon(Icon::Subs).active(active).raw(),
             NavItem::Subs => Row::new("Subreddits").icon(Icon::Users),
             NavItem::Recent => Row::new("Recent subreddits").icon(Icon::History),
@@ -661,6 +663,8 @@ impl FeedScreen {
         let st = cx.views.store;
         let place = self.memory.get(&self.key).copied();
         match st.feed(&self.key).filter(|f| !f.ids.is_empty()) {
+            // What was opened since goes to its top.
+            Some(_) if self.key.feed == Feed::History => self.refresh(fx),
             Some(fd) if fd.stale(rd_core::now_secs()) && place.is_none_or(|(e, _)| near_top(e)) => self.refresh(fx),
             Some(_) => self.restore.set(place),
             None => {}
@@ -1593,7 +1597,7 @@ impl FeedScreen {
                 }
                 s
             }
-            None if st.configured() => {
+            None if st.configured() && self.key.feed != Feed::History => {
                 let mut s = self.key.sort.label_in(&self.key.feed).to_string();
                 if self.key.sort.timed() {
                     s.push_str(&format!(" \u{b7} {}", self.key.time.label()));
@@ -1698,7 +1702,7 @@ impl FeedScreen {
         let m = f.measure;
         let cx = f.cx;
         let prefs = &cx.views.store.prefs;
-        let read = prefs.on("dim_read") && cx.views.store.read.contains(&it.post.id) && !focused;
+        let read = prefs.on("dim_read") && self.key.feed != Feed::History && cx.views.store.read.contains(&it.post.id) && !focused;
         let alpha = if read { 0.55 } else { 1.0 };
         let ink = [1.0, 1.0, 1.0, alpha];
         let dim = [1.0, 1.0, 1.0, 0.6 * alpha];
@@ -2191,6 +2195,7 @@ impl Screen<RdHost> for FeedScreen {
                 ),
                 Some(_) => match &self.key.feed {
                     Feed::Search { q, .. } => common::message(p, f.measure, area, &format!("{} \u{201c}{q}\u{201d}", tr("No results for")), tr("Try other words, or another sort.")),
+                    Feed::History => common::message(p, f.measure, area, "Nothing here yet", "Posts you open show up here, the last one first."),
                     _ => common::message(p, f.measure, area, "Nothing here", "This feed has no posts."),
                 },
                 None => ui::spinner(p, cx.views.now_ms, 960.0, 500.0),
@@ -2227,7 +2232,7 @@ impl Screen<RdHost> for FeedScreen {
                             ui::text_cut(p, f.measure, fd.error.as_deref().unwrap_or_default(), mid, y + 20.0 + ui::sz(24) as f32 * 1.5, self.flow.rect.w, ui::sz(22), ui::FAINT, ui::ALIGN_CENTER, false);
                         }
                         Some(fd) if fd.done => {
-                            ui::text(p, "You have reached the end", 960.0, y + 20.0, ui::sz(24), ui::FAINT, ui::ALIGN_CENTER, false);
+                            ui::text(p, "You have reached the end", self.flow.rect.x + self.flow.rect.w / 2.0, y + 20.0, ui::sz(24), ui::FAINT, ui::ALIGN_CENTER, false);
                         }
                         _ => {}
                     }

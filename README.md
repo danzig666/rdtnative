@@ -36,13 +36,15 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
 
 - **Feeds:** Home, Popular, All, any subreddit, favourites (one or all together), custom feeds
   (multireddits), users, saved posts and search; "Recent subreddits" in the side menu lists the
-  ones opened lately. Sorts (Best, Hot, New, Top, Rising, Controversial) with time ranges,
+  ones opened lately, and "Recently opened" the posts you opened on this TV (the last 300).
+  Sorts (Best, Hot, New, Top, Rising, Controversial) with time ranges,
   remembered per feed. Endless paging; each feed keeps its place, and the start page can be the
   last feed shown.
 - **Six layouts:** Two panes (the default: the list beside the selected post and its whole
   thread; Right goes over to read the comments, Left back to the list), Cards (2-6 per row),
   List, Large, Compact and Dense (one line per post).
-- **Posts:** pictures, galleries with captions, v.redd.it videos, GIFs, Imgur, RedGIFs, YouTube
+- **Posts:** pictures, galleries with captions, comics and long screenshots at reading size (Up and
+  Down or CH▲▼ scroll, OK makes them wider, then shows them whole), v.redd.it videos, GIFs, Imgur, RedGIFs, YouTube
   (opens in ytnative or LG's YouTube app), crossposts, and Reddit markdown (headings, quotes,
   lists, code, tables, spoilers, links).
 - **Reader mode:** a link to an article opens as plain text, without the site's pictures, ads or
@@ -89,7 +91,7 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
 | Red / Green | Downvote / upvote |
 | Yellow | Save; right after Hide, undo it |
 | Blue | Open the comments |
-| CH▲ / CH▼ | In comments: the previous / next top-level comment |
+| CH▲ / CH▼ | In comments: the previous / next top-level comment; in a tall picture or an article: a page |
 | Pointer | Hover and click; push against the top or bottom edge to scroll |
 
 A line at the bottom of the screen shows what the colour buttons do on each page.

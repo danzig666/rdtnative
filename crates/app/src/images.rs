@@ -127,6 +127,10 @@ impl Thumbs {
 }
 
 fn fetch(http: &reqwest::blocking::Client, url: &str, max: (u32, u32)) -> Result<Decoded, PosterError> {
+    if let Some(strip) = crate::tallpic::strip(url) {
+        let (w, h, rgba) = plx_gfx::img::img_decode_owned(&strip.ok_or(PosterError::Fetch)?).ok_or(PosterError::Decode)?;
+        return Ok(Decoded { w: w as u16, h: h as u16, rgba: rgba.into_boxed_slice() });
+    }
     let bytes = http
         .get(url)
         .header("User-Agent", "Mozilla/5.0 (rdtnative)")

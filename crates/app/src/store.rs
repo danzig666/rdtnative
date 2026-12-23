@@ -681,15 +681,17 @@ impl Store {
     /// The posts of feed `k` that pass the user's filters, in order.
     pub fn feed_items(&self, k: &FeedKey) -> Vec<&PostItem> {
         let Some(f) = self.feeds.get(k) else { return Vec::new() };
-        let in_sub = k.feed.sub().is_some();
+        // Posts the user opened show whatever the read-post, subreddit and pinned-post filters say.
+        let history = k.feed == Feed::History;
+        let in_sub = history || k.feed.sub().is_some();
         f.ids
             .iter()
             .filter_map(|id| self.posts.get(id))
             .filter(|p| {
-                let read = self.read.contains(&p.post.id);
+                let read = !history && self.read.contains(&p.post.id);
                 // A subreddit's own page shows its own posts even when it is filtered elsewhere.
                 let sub_ok = in_sub || !self.prefs.filter_subs.iter().any(|f| f.eq_ignore_ascii_case(&p.post.subreddit));
-                sub_ok && self.prefs.keeps("", &p.post.title, p.post.over_18, p.post.stickied, read)
+                sub_ok && self.prefs.keeps("", &p.post.title, p.post.over_18, p.post.stickied && !history, read)
             })
             .collect()
     }
@@ -703,7 +705,7 @@ impl Store {
         if !sorts.contains(&sort) {
             sort = feed.default_sort(signed_in);
         }
-        if matches!(feed, Feed::Search { .. } | Feed::User(..)) {
+        if matches!(feed, Feed::Search { .. } | Feed::User(..) | Feed::History) {
             sort = feed.default_sort(signed_in);
         }
         let mut time = Time::from_key(self.prefs.get("default_time")).unwrap_or(Time::Day);

@@ -283,7 +283,7 @@ impl MenuScreen {
                 let (ask, go) = match c {
                     Confirm::SignOut => (tr("Sign out of u/{}? Signing in again needs a phone or a computer.").replace("{}", user), "Sign out"),
                     Confirm::Remove(name) => (tr("Remove u/{} from this TV? It is signed out with Reddit too.").replace("{}", name), "Remove"),
-                    Confirm::ClearRead => (tr("Forget which posts you opened? They stop being dimmed or hidden."), "Clear read history"),
+                    Confirm::ClearRead => (tr("Forget which posts you opened? They stop being dimmed or hidden, and \u{201c}Recently opened\u{201d} is emptied."), "Clear read history"),
                     Confirm::NewClientId => (tr("Save a new client ID? It signs out every account on this TV."), "Save and sign out"),
                 };
                 title = ask;

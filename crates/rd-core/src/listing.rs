@@ -133,6 +133,8 @@ pub enum Feed {
     Domain(String),
     /// A custom feed (multireddit): `/user/{owner}/m/{name}`.
     Custom { owner: String, name: String },
+    /// The posts opened on this TV, newest first (the app keeps them itself: there is nothing to request).
+    History,
 }
 
 impl Feed {
@@ -155,6 +157,7 @@ impl Feed {
             Feed::Search { q, sub: Some(s) } => format!("\u{201c}{q}\u{201d} in r/{s}"),
             Feed::Domain(d) => d.clone(),
             Feed::Custom { name, .. } => format!("m/{name}"),
+            Feed::History => "Recently opened".into(),
         }
     }
 
@@ -162,7 +165,7 @@ impl Feed {
     pub fn default_sort(&self, signed_in: bool) -> Sort {
         match self {
             Feed::Front if signed_in => Sort::Best,
-            Feed::User(..) => Sort::New,
+            Feed::User(..) | Feed::History => Sort::New,
             _ => Sort::Hot,
         }
     }
@@ -173,7 +176,7 @@ impl Feed {
             Feed::Front if signed_in => vec![Sort::Best, Sort::Hot, Sort::New, Sort::Top, Sort::Rising, Sort::Controversial],
             Feed::Search { .. } => vec![Sort::Hot, Sort::New, Sort::Top],
             Feed::User(_, UserTab::Overview | UserTab::Submitted | UserTab::Comments) => vec![Sort::Hot, Sort::New, Sort::Top, Sort::Controversial],
-            Feed::User(..) => vec![],
+            Feed::User(..) | Feed::History => vec![],
             _ => vec![Sort::Hot, Sort::New, Sort::Top, Sort::Rising, Sort::Controversial],
         }
     }
@@ -192,6 +195,7 @@ impl Feed {
         let mut q: Vec<(String, String)> = vec![("limit".into(), limit.to_string())];
         let sorted = |base: &str| if base.is_empty() { format!("/{}", sort.key()) } else { format!("{base}/{}", sort.key()) };
         let path = match self {
+            Feed::History => "/".into(),
             Feed::Front => sorted(""),
             Feed::Popular => sorted("/r/popular"),
             Feed::All => sorted("/r/all"),

@@ -106,6 +106,8 @@ pub const COMMENT_HINTS: &[Hint] = &[
     (None, "Hold OK: more"),
 ];
 pub const VIEWER_HINTS: &[Hint] = &[(Some(Color::Blue), "Comments"), (None, "OK zooms"), (None, "\u{2191}\u{2193} caption")];
+/// A tall picture at reading size.
+pub const TALL_HINTS: &[Hint] = &[(Some(Color::Blue), "Comments"), (None, "\u{2191}\u{2193} scroll"), (None, "CH\u{25B2}\u{25BC} page"), (None, "OK zooms")];
 /// A comment on a profile: Blue (as OK) opens it in its post.
 pub const PROFILE_COMMENT_HINTS: &[Hint] = &[(Some(Color::Blue), "Open")];
 

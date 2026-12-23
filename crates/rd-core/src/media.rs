@@ -173,8 +173,14 @@ pub fn preview(post: &Post, want_w: u32) -> Option<Pic> {
 /// 32 MiB, 4096 px a side; a 12 MP phone photo is over).
 const MAX_PIXELS: u64 = 8_000_000;
 
+/// The same for a tall picture (a comic, a long screenshot), which the full screen shows in strips.
+const MAX_TALL_PIXELS: u64 = 24_000_000;
+
 /// `full` when the TV can decode it, else the largest of Reddit's resized copies (`sizes`).
 fn too_big(p: &Pic) -> bool {
+    if p.h > 2 * p.w {
+        return p.w > 4096 || p.h > 32_000 || p.w as u64 * p.h as u64 > MAX_TALL_PIXELS;
+    }
     p.w > 4096 || p.h > 4096 || p.w as u64 * p.h as u64 > MAX_PIXELS
 }
 
@@ -770,6 +776,17 @@ mod tests {
         assert_eq!(preview(&p, 2000).unwrap().url, "https://p/src.jpg?a=1&s=2");
         assert_eq!(preview(&p, 4000).unwrap().w, 3000);
         assert_eq!(resolve(&p), Media::Image(Pic { url: "https://i.redd.it/a.jpg".into(), w: 3000, h: 2000 }));
+    }
+
+    #[test]
+    fn tall_pictures_keep_their_width() {
+        let tall = |w: u32, h: u32| {
+            resolve(&post(json!({"url":"https://i.redd.it/t.png","post_hint":"image","preview":{"images":[{
+                "source":{"url":"https://p/src","width":w,"height":h},
+                "resolutions":[{"url":"https://p/320","width":320,"height":320 * h / w},{"url":"https://p/1080","width":1080,"height":1080 * h / w}]}]}})))
+        };
+        assert_eq!(tall(1200, 12000), Media::Image(Pic { url: "https://i.redd.it/t.png".into(), w: 1200, h: 12000 }));
+        assert_eq!(tall(3000, 30000), Media::Image(Pic { url: "https://p/1080".into(), w: 1080, h: 10800 }));
     }
 
     #[test]

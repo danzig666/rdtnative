@@ -12,6 +12,7 @@ mod crashtrace; // fatal-signal tracer -> /tmp/rdtnative/crash.log (see `cargo x
 mod edge;
 mod errors;
 mod flow;
+mod history;
 mod host;
 mod i18n;
 mod images;
@@ -32,6 +33,7 @@ mod seen;
 #[cfg(any(windows, feature = "sim"))]
 mod sim;
 mod store;
+mod tallpic;
 mod ui;
 mod update;
 mod voice;

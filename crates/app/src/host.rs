@@ -706,6 +706,8 @@ impl AppRig {
                 if epoch != self.epoch {
                     return;
                 }
+                // A post kept when it was opened is older than one that is here.
+                let kept = key.feed == Feed::History;
                 let st = self.store.feeds.entry(key).or_default();
                 st.loading = false;
                 st.reloading = false;
@@ -739,6 +741,9 @@ impl AppRig {
                         }
                         for p in new_items {
                             let id = p.id.clone();
+                            if kept && self.store.posts.contains_key(&id) {
+                                continue;
+                            }
                             let item = PostItem::new(p);
                             // A post resolved before (Imgur) keeps its resolved media.
                             let keep = self.store.posts.get(&id).filter(|old| !matches!(old.media, Media::Imgur(_))).map(|o| o.media.clone());
@@ -1333,6 +1338,12 @@ impl AppRig {
         let after = if more { st.after.clone() } else { None };
         let epoch = self.epoch;
         let device = self.store.saved.as_ref().map(|s| s.device_id.clone()).unwrap_or_default();
+        if key.feed == Feed::History {
+            // The posts opened on this TV are kept here, not asked for.
+            let ids = self.store.read.after(after.as_deref());
+            self.spawn(from, "feed", move || Work::Feed { epoch, key, more, result: Ok(crate::history::page(&ids)) });
+            return;
+        }
         self.spawn(from, "feed", move || {
             let (path, q) = key.feed.request(key.sort, key.time, after.as_deref(), 50);
             let q: Vec<(&str, &str)> = q.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
@@ -2527,6 +2538,8 @@ impl Rig<RdHost> for AppRig {
                 self.seen_dirty = true;
                 if let Some(p) = self.store.posts.get_mut(&id) {
                     p.new_comments = 0;
+                    // Kept with the comments it has now.
+                    crate::history::save(&p.post);
                 }
                 for f in self.store.feeds.values_mut().filter(|f| f.ids.contains(&id)) {
                     f.gen = f.gen.wrapping_add(1);
@@ -2607,6 +2620,9 @@ impl Rig<RdHost> for AppRig {
             RdFx::MarkRead(id) => {
                 if self.store.read.add(&id) {
                     self.read_dirty = true;
+                }
+                if let Some(p) = self.store.posts.get(&id) {
+                    crate::history::save(&p.post);
                 }
             }
             RdFx::SetPref(key, value) => {
@@ -2717,6 +2733,8 @@ impl Rig<RdHost> for AppRig {
             RdFx::ClearReadHistory => {
                 self.store.read = Default::default();
                 store::store_read(&self.store.read);
+                crate::history::clear();
+                self.store.feeds.retain(|k, _| k.feed != Feed::History);
                 self.store.toast("Read history cleared", now);
             }
         }

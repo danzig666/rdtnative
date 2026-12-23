@@ -30,18 +30,57 @@ pub fn decode(data: &[u8], max: (u32, u32)) -> Option<Result<Rgba, String>> {
     if pixels <= BIG && w <= 4096 && h <= 4096 {
         return None;
     }
+    Some(shrink(data, format, (w, h), Shrink::new((w, h), fit(w, h, max))).and_then(Shrink::done))
+}
+
+/// How many rows a strip of a tall picture has (the last one may have fewer).
+pub const STRIP_H: u32 = 512;
+/// A tall picture's strips are at most this wide.
+const TALL_W: u32 = 1600;
+/// The most pixels a tall picture is unpacked to at once, and all its strips have together.
+const TALL_PIXELS: u64 = 24_000_000;
+
+/// A tall picture cut into strips of [`STRIP_H`] rows, each a JPEG: sharp at reading size without
+/// ever being in memory whole as pixels to draw.
+pub struct Strips {
+    pub w: u32,
+    pub h: u32,
+    pub jpegs: Vec<Vec<u8>>,
+}
+
+/// `data` as strips, however small the file is.
+pub fn strips(data: &[u8]) -> Result<Strips, String> {
+    let rdr = image::ImageReader::new(Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
+    let format = rdr.format().ok_or("not a picture")?;
+    let (w, h) = rdr.into_dimensions().map_err(|e| e.to_string())?;
+    // A JPEG is unpacked at the smallest of 1/1, 1/2, 1/4 and 1/8 that is not below what is asked.
+    let cap = [1u32, 2, 4, 8].into_iter().find(|d| w.div_ceil(*d) as u64 * h.div_ceil(*d) as u64 <= TALL_PIXELS).unwrap_or(8);
+    let to = fit(w, h, (TALL_W.min((w / cap).max(1)), u16::MAX as u32));
+    let mut s = Shrink::new((w, h), to);
+    s.strips = Some(Vec::new());
+    let s = shrink(data, format, (w, h), s)?;
+    if s.rows != s.to.1 {
+        return Err("cut short".into());
+    }
+    let (w, h) = s.to;
+    let mut s = s;
+    s.cut()?;
+    Ok(Strips { w, h, jpegs: s.strips.unwrap_or_default() })
+}
+
+/// Decodes `data` into `s`.
+fn shrink(data: &[u8], format: image::ImageFormat, (w, h): (u32, u32), s: Shrink) -> Result<Shrink, String> {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    Some(if pixels > MAX_PIXELS || w.max(h) > u16::MAX as u32 {
-        Err(format!("{w}x{h} is too big"))
-    } else {
-        catch_unwind(AssertUnwindSafe(|| match format {
-            image::ImageFormat::Jpeg => jpeg(data, fit(w, h, max)),
-            image::ImageFormat::Png => png(data, fit(w, h, max)),
-            _ => whole(data, fit(w, h, max)),
-        }))
-        .unwrap_or_else(|_| Err("the decoder panicked".into()))
-        .map_err(|e| format!("{w}x{h} {format:?}: {e}"))
-    })
+    if w as u64 * h as u64 > MAX_PIXELS || w.max(h) > u16::MAX as u32 {
+        return Err(format!("{w}x{h} is too big"));
+    }
+    catch_unwind(AssertUnwindSafe(|| match format {
+        image::ImageFormat::Jpeg => jpeg(data, s),
+        image::ImageFormat::Png => png(data, s),
+        _ => whole(data, s),
+    }))
+    .unwrap_or_else(|_| Err("the decoder panicked".into()))
+    .map_err(|e| format!("{w}x{h} {format:?}: {e}"))
 }
 
 /// `w` x `h` made to fit `max`, never larger.
@@ -50,7 +89,8 @@ fn fit(w: u32, h: u32, max: (u32, u32)) -> (u32, u32) {
     (((w as f64 * k).round() as u32).max(1), ((h as f64 * k).round() as u32).max(1))
 }
 
-fn jpeg(data: &[u8], to: (u32, u32)) -> Result<Rgba, String> {
+fn jpeg(data: &[u8], mut s: Shrink) -> Result<Shrink, String> {
+    let to = s.to;
     use jpeg_decoder::{CodingProcess, PixelFormat};
     let mut d = jpeg_decoder::Decoder::new(Cursor::new(data));
     d.read_info().map_err(|e| e.to_string())?;
@@ -61,46 +101,44 @@ fn jpeg(data: &[u8], to: (u32, u32)) -> Result<Rgba, String> {
     let ch = match info.pixel_format {
         PixelFormat::L8 => 1,
         PixelFormat::RGB24 => 3,
-        _ => return whole(data, to),
+        _ => return whole(data, s),
     };
     let (w, h) = d.scale(to.0.min(u16::MAX as u32) as u16, to.1.min(u16::MAX as u32) as u16).map_err(|e| e.to_string())?;
     let px = d.decode().map_err(|e| e.to_string())?;
     // The eighth may still be larger than asked for, never smaller.
-    let mut s = Shrink::new((w as u32, h as u32), (to.0.min(w as u32), to.1.min(h as u32)));
-    px.chunks_exact(w as usize * ch).for_each(|r| s.row(r, ch));
-    s.done()
+    s.resize((w as u32, h as u32), (to.0.min(w as u32), to.1.min(h as u32)));
+    px.chunks_exact(w as usize * ch).try_for_each(|r| s.row(r, ch))?;
+    Ok(s)
 }
 
-fn png(data: &[u8], to: (u32, u32)) -> Result<Rgba, String> {
+fn png(data: &[u8], mut s: Shrink) -> Result<Shrink, String> {
     let mut d = png::Decoder::new(Cursor::new(data));
     d.set_transformations(png::Transformations::normalize_to_color8());
     let mut r = d.read_info().map_err(|e| e.to_string())?;
     if r.info().interlaced {
-        return whole(data, to);
+        return whole(data, s);
     }
     let ch = r.output_color_type().0.samples();
-    let mut s = Shrink::new((r.info().width, r.info().height), to);
     while let Some(row) = r.next_row().map_err(|e| e.to_string())? {
-        s.row(row.data(), ch);
+        s.row(row.data(), ch)?;
     }
-    s.done()
+    Ok(s)
 }
 
-fn whole(data: &[u8], to: (u32, u32)) -> Result<Rgba, String> {
+fn whole(data: &[u8], mut s: Shrink) -> Result<Shrink, String> {
     let mut rdr = image::ImageReader::new(Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut l = image::Limits::default();
     l.max_alloc = Some(MAX_WHOLE);
     rdr.limits(l);
     let img = rdr.decode().map_err(|e| e.to_string())?;
-    let (w, h) = (img.width(), img.height());
+    let w = img.width();
     let img = match img {
         i @ (image::DynamicImage::ImageRgb8(_) | image::DynamicImage::ImageRgba8(_)) => i,
         i => image::DynamicImage::ImageRgba8(i.into_rgba8()),
     };
     let ch = img.color().channel_count() as usize;
-    let mut s = Shrink::new((w, h), to);
-    img.as_bytes().chunks_exact(w as usize * ch).for_each(|r| s.row(r, ch));
-    s.done()
+    img.as_bytes().chunks_exact(w as usize * ch).try_for_each(|r| s.row(r, ch))?;
+    Ok(s)
 }
 
 /// Averages rows down to a smaller picture as they come. A source pixel is `to` units long and a
@@ -113,18 +151,41 @@ struct Shrink {
     /// The result row being summed, how much of it is in, and the rows done.
     sum: Vec<u32>,
     filled: u32,
+    rows: u32,
     out: Vec<u8>,
+    /// Cut into strips as the rows come (`out` holds the one being filled).
+    strips: Option<Vec<Vec<u8>>>,
 }
 
 impl Shrink {
     /// `to` must not be larger than `from`.
     fn new(from: (u32, u32), to: (u32, u32)) -> Self {
         let n = to.0 as usize * 4;
-        Shrink { from, to, line: vec![0; n], sum: vec![0; n], filled: 0, out: Vec::with_capacity(n * to.1 as usize) }
+        Shrink { from, to, line: vec![0; n], sum: vec![0; n], filled: 0, rows: 0, out: Vec::new(), strips: None }
+    }
+
+    /// Other sizes than it was made for (a JPEG unpacked smaller), before the first row.
+    fn resize(&mut self, from: (u32, u32), to: (u32, u32)) {
+        *self = Shrink { strips: self.strips.take(), ..Shrink::new(from, to) };
+    }
+
+    /// The rows since the last cut as a strip.
+    fn cut(&mut self) -> Result<(), String> {
+        let Some(strips) = self.strips.as_mut().filter(|_| !self.out.is_empty()) else { return Ok(()) };
+        // JPEG has no alpha: over black, as the full screen shows it.
+        let rgb: Vec<u8> = self.out.chunks_exact(4).flat_map(|p| [0, 1, 2].map(|i| (p[i] as u32 * p[3] as u32 / 255) as u8)).collect();
+        let mut jpeg = Vec::new();
+        let h = (self.out.len() / 4) as u32 / self.to.0;
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92)
+            .encode(&rgb, self.to.0, h, image::ExtendedColorType::Rgb8)
+            .map_err(|e| e.to_string())?;
+        strips.push(jpeg);
+        self.out.clear();
+        Ok(())
     }
 
     /// The next row, of `ch` channels: grey, grey + alpha, RGB or RGBA.
-    fn row(&mut self, src: &[u8], ch: usize) {
+    fn row(&mut self, src: &[u8], ch: usize) -> Result<(), String> {
         let (fw, tw) = (self.from.0, self.to.0);
         let (mut x, mut have, mut acc) = (0usize, 0u32, [0u32; 4]);
         for p in src.chunks_exact(ch) {
@@ -157,8 +218,13 @@ impl Shrink {
                 self.out.extend(self.sum.iter().map(|s| ((s / fh + 128) >> 8).min(255) as u8));
                 self.sum.fill(0);
                 self.filled = 0;
+                self.rows += 1;
+                if self.rows % STRIP_H == 0 {
+                    self.cut()?;
+                }
             }
         }
+        Ok(())
     }
 
     fn done(self) -> Result<Rgba, String> {
@@ -198,6 +264,32 @@ mod tests {
                 assert!(near(px[i], x * 255 / rw) && near(px[i + 1], y * 255 / rh) && near(px[i + 2], 90) && px[i + 3] == 255, "{f:?} {w}x{h} at {x},{y}: {:?}", &px[i..i + 4]);
             }
         }
+    }
+
+    #[test]
+    fn tall_pictures_come_in_strips() {
+        for (w, h, f, want, n) in [
+            (300, 1300, ImageFormat::Png, (300, 1300), 3),
+            (300, 1024, ImageFormat::Jpeg, (300, 1024), 2),
+            (2000, 5000, ImageFormat::Jpeg, (1600, 4000), 8),
+        ] {
+            let s = strips(&sample(w, h, f)).unwrap();
+            assert_eq!((s.w, s.h, s.jpegs.len()), (want.0, want.1, n), "{f:?} {w}x{h}");
+            let mut top = 0;
+            for j in &s.jpegs {
+                let img = image::load_from_memory(j).unwrap().into_rgb8();
+                assert_eq!(img.width(), s.w);
+                let (x, y) = (s.w / 2, img.height() - 1);
+                let near = |a: u8, b: u32| (a as i32 - b as i32).abs() <= 5;
+                let px = img.get_pixel(x, y).0;
+                assert!(near(px[0], x * 255 / s.w) && near(px[1], (top + y) * 255 / s.h) && near(px[2], 90), "{px:?} at {}", top + y);
+                top += img.height();
+            }
+            assert_eq!(top, s.h);
+        }
+        let mut cut = sample(300, 1300, ImageFormat::Png);
+        cut.truncate(cut.len() / 2);
+        assert!(strips(&cut).is_err() && strips(b"no picture").is_err());
     }
 
     #[test]

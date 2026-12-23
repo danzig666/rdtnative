@@ -452,7 +452,7 @@ impl Prefs {
     }
 }
 
-/// Posts opened before (for dimming and hiding), newest last; kept to a few thousand.
+/// Posts opened before (for dimming, hiding and "Recently opened"), the last opened last; kept to a few thousand.
 #[derive(Default)]
 pub struct ReadPosts {
     set: HashSet<String>,
@@ -465,9 +465,13 @@ impl ReadPosts {
     pub fn contains(&self, id: &str) -> bool {
         self.set.contains(id)
     }
+    /// Post `id` was opened: it is the last one now. `false`: it was already.
     pub fn add(&mut self, id: &str) -> bool {
-        if !self.set.insert(id.to_string()) {
+        if self.order.back().is_some_and(|l| l == id) {
             return false;
+        }
+        if !self.set.insert(id.to_string()) {
+            self.order.retain(|o| o != id);
         }
         self.order.push_back(id.to_string());
         while self.order.len() > READ_MAX {
@@ -476,6 +480,14 @@ impl ReadPosts {
             }
         }
         true
+    }
+    /// The posts opened before `after` (`None`: all), the last opened first.
+    pub fn after(&self, after: Option<&str>) -> Vec<String> {
+        let mut it = self.order.iter().rev();
+        if let Some(a) = after {
+            it.find(|i| *i == a);
+        }
+        it.cloned().collect()
     }
     pub fn from_text(s: &str) -> ReadPosts {
         let mut r = ReadPosts::default();
@@ -492,6 +504,17 @@ impl ReadPosts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_opened_posts_come_first() {
+        let mut r = ReadPosts::from_text("a b c d");
+        assert!(r.add("b") && !r.add("b"));
+        assert_eq!(r.to_text(), "a\nc\nd\nb");
+        assert_eq!(r.after(None), ["b", "d", "c", "a"]);
+        assert_eq!(r.after(Some("d")), ["c", "a"]);
+        assert!(r.after(Some("a")).is_empty() && r.after(Some("gone")).is_empty());
+        assert!(r.contains("b"));
+    }
 
     #[test]
     fn defaults_and_round_trip() {

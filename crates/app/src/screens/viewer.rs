@@ -2,7 +2,8 @@
 //! then pan and BACK zooms out; Left/Right step through a gallery with its counter, caption and a
 //! strip of thumbnails; Up/Down show or hide the caption; Blue opens the post's comments. Videos,
 //! GIFs and YouTube links show their poster with a QR code to watch them on a phone, and a post
-//! with nothing the TV can show a QR code of the post. `LinkScreen` shows any other web link as a
+//! with nothing the TV can show a QR code of the post. A tall picture (a comic, a long screenshot)
+//! opens at reading size: Up/Down and CH▲▼ scroll it, OK makes it wider, then shows it whole. `LinkScreen` shows any other web link as a
 //! QR code; OK opens it in the TV's browser.
 
 use super::common::{self, Color, State};
@@ -10,6 +11,7 @@ use crate::host::{RdArg, RdFx, RdHost, RdMsg};
 use crate::i18n::tr;
 use crate::images::{self, Fit};
 use crate::store::PostItem;
+use crate::tallpic;
 use crate::ui;
 use plx_machine::machine::{Cx, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputEvent, InputKind, Key, Machine, NavOp, ScreenEvent};
 use plx_ui::frame::Budget;
@@ -70,6 +72,16 @@ pub struct ViewerScreen {
     index: usize,
     zoom: f32,
     pan: (f32, f32),
+    /// A tall picture's size: reading (0), wide (1) or whole (2).
+    tall: u8,
+    /// The page on screen is a tall picture; how far its reading view can scroll (`None`: it
+    /// shows whole).
+    is_tall: bool,
+    tall_max: Option<f32>,
+    /// The reading view's scroll and where a glide is going.
+    scroll: f32,
+    target: f32,
+    last_ms: u32,
     info: bool,
     revealed: bool,
     /// The GIF on screen cannot be shown moving.
@@ -94,6 +106,12 @@ impl ViewerScreen {
             index,
             zoom: 1.0,
             pan: (0.0, 0.0),
+            tall: 0,
+            is_tall: false,
+            tall_max: None,
+            scroll: 0.0,
+            target: 0.0,
+            last_ms: 0,
             info: true,
             revealed: false,
             gif_failed: false,
@@ -152,6 +170,8 @@ impl ViewerScreen {
             self.gif_failed = false;
             self.zoom = 1.0;
             self.pan = (0.0, 0.0);
+            (self.tall, self.is_tall, self.tall_max) = (0, false, None);
+            (self.scroll, self.target) = (0.0, 0.0);
         }
     }
 
@@ -182,6 +202,28 @@ impl Machine<RdHost> for ViewerScreen {
                 self.back_taken = false;
             }
             return Handled::Yes;
+        }
+        if self.tall_max.is_some() {
+            if let Some(dy) = common::wheel_dy(ev) {
+                self.scroll_by(-dy * 60.0, false);
+                fx.invalidate(plx_machine::present::Provenance::Input);
+                return Handled::Yes;
+            }
+            if let ScreenEvent::Input(InputEvent { kind: InputKind::Key { key, sym, wcode, edge, .. }, .. }) = ev {
+                let d = match key {
+                    Key::Up => Some(-280.0),
+                    Key::Down => Some(280.0),
+                    Key::Other => plx_ui::consts::page_dir(*sym, *wcode).map(|d| d as f32 * 940.0),
+                    _ => None,
+                };
+                if let Some(d) = d {
+                    if *edge != Edge::Up {
+                        self.scroll_by(d, true);
+                        fx.invalidate(plx_machine::present::Provenance::Input);
+                    }
+                    return Handled::Yes;
+                }
+            }
         }
         match ev {
             ScreenEvent::Mount => {
@@ -270,6 +312,14 @@ impl ViewerScreen {
     fn ok(&mut self, cx: &Cx<'_, RdHost>) {
         if self.blurred(cx) {
             self.revealed = true;
+            return;
+        }
+        if self.is_tall {
+            let at = self.target;
+            self.tall = (self.tall + 1) % 3;
+            // Wider: what was in the middle stays there.
+            let to = if self.tall == 1 { (at + 540.0) * TALL_W[1] / TALL_W[0] - 540.0 } else { 0.0 };
+            (self.scroll, self.target) = if at > 0.0 && to > 0.0 { (to, to) } else { (0.0, 0.0) };
             return;
         }
         let Some(pg) = self.pages(cx) else { return };
@@ -377,7 +427,13 @@ impl Screen<RdHost> for ViewerScreen {
         self.index = self.index.min(n.saturating_sub(1));
         let blurred = self.blurred(cx);
         let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
-        match pg.get(self.index).cloned().unwrap_or(Page::Nothing) {
+        let page = pg.get(self.index).cloned().unwrap_or(Page::Nothing);
+        let tall = match &page {
+            Page::Pic(pic, caption) if !blurred => self.draw_tall(f, pic, caption.as_deref(), &title, n),
+            _ => false,
+        };
+        match page {
+            _ if tall => {}
             Page::Pic(pic, _) => {
                 if blurred {
                     let small = post.and_then(|p| rd_core::media::preview(p, 140)).map_or(pic.url.clone(), |p| p.url);
@@ -471,7 +527,7 @@ impl Screen<RdHost> for ViewerScreen {
             }
         }
         // Captions, counter, thumbnails.
-        if self.info && self.zoom <= 1.01 {
+        if self.info && self.zoom <= 1.01 && !tall {
             let caption = match pg.get(self.index) {
                 Some(Page::Pic(_, c)) | Some(Page::Clip { caption: c, .. }) => c.clone(),
                 _ => None,
@@ -546,7 +602,109 @@ impl Screen<RdHost> for ViewerScreen {
     }
 }
 
+/// How wide a tall picture shows: for reading, and over the whole width.
+const TALL_W: [f32; 2] = [1200.0, 1920.0];
+
 impl ViewerScreen {
+    fn scroll_by(&mut self, d: f32, glide: bool) {
+        self.target = (self.target + d).clamp(0.0, self.tall_max.unwrap_or(0.0));
+        if !glide || !crate::flow::smooth() {
+            self.scroll = self.target;
+        }
+    }
+
+    /// Draws `pic` at reading size, scrolled, when it is a tall one; `false`: it is not (or it
+    /// shows whole), nothing was drawn.
+    fn draw_tall(&mut self, f: &mut DrawFrame<'_, '_, RdHost>, pic: &Pic, caption: Option<&str>, title: &str, n: usize) -> bool {
+        let (cx, p) = (f.cx, f.painter);
+        self.tall_max = None;
+        // As large as Reddit says; a comment's picture says nothing until it is loaded.
+        let said = (pic.w > 0 && pic.h > 0).then_some((pic.w as f32, pic.h as f32));
+        let Some(size) = said.or_else(|| images::size_of(images::FULL, &pic.url)).filter(|s| tallpic::is_tall(s.0, s.1)) else {
+            self.is_tall = false;
+            return false;
+        };
+        self.is_tall = true;
+        if self.tall == 2 {
+            return false;
+        }
+        let strips = match tallpic::get(&pic.url) {
+            tallpic::State::Ready(s) => Some(s),
+            tallpic::State::Loading if said.is_some() => None,
+            // Whole, as far as it is here; when it failed, OK zooms as on any other picture.
+            tallpic::State::Loading => return false,
+            tallpic::State::Failed => {
+                self.is_tall = false;
+                return false;
+            }
+        };
+        let (iw, ih) = strips.as_ref().map_or(size, |s| (s.w as f32, s.h as f32));
+        let w = TALL_W[self.tall as usize].min(iw * 3.0).round();
+        let h = (w * ih / iw).round();
+
+        // The title and the caption stand above the picture and scroll away with it.
+        let ts = ui::sz(26);
+        let lines = caption.map(|c| ui::wrap_lines(f.measure, c, 1500.0, ts, false, 3)).unwrap_or_default();
+        let lh = ts as f32 * 1.4;
+        let head = 30.0 + lh + 20.0 + if lines.is_empty() { 0.0 } else { lines.len() as f32 * lh + 16.0 };
+        let max = (head + h + 40.0 - 1080.0).max(0.0);
+        self.tall_max = Some(max);
+        self.target = self.target.clamp(0.0, max);
+        self.scroll = self.scroll.clamp(0.0, max);
+        let dt = cx.views.now_ms.wrapping_sub(self.last_ms).min(80) as f32;
+        self.last_ms = cx.views.now_ms;
+        if (self.scroll - self.target).abs() < 0.5 {
+            self.scroll = self.target;
+        } else {
+            self.scroll += (self.target - self.scroll) * (1.0 - (-dt / 45.0).exp());
+            ui::animating();
+        }
+
+        let y0 = head - self.scroll.round();
+        let x = ((1920.0 - w) / 2.0).round();
+        if y0 > 0.0 {
+            let y = 30.0 - self.scroll.round();
+            ui::text_cut(p, f.measure, title, 60.0, y, 1500.0, ts, ui::WHITE, ui::ALIGN_LEFT, true);
+            if n > 1 {
+                ui::text_raw(p, &format!("\u{2039}  {} / {}  \u{203A}", self.index + 1, n), 1860.0, y, ts, ui::WHITE, ui::ALIGN_RIGHT, true);
+            }
+            for (i, l) in lines.iter().enumerate() {
+                ui::text_raw(p, l, 60.0, y + lh + 10.0 + i as f32 * lh, ts, ui::DIM, ui::ALIGN_LEFT, false);
+            }
+        }
+        let mut missing = strips.is_none();
+        if let Some(s) = &strips {
+            // Whole pixels at the seams, or they would show.
+            let edge = |i: usize| (y0 + (i as f32 * crate::bigpic::STRIP_H as f32).min(ih) * h / ih).round();
+            for i in 0..s.jpegs.len() {
+                let (a, b) = (edge(i), edge(i + 1));
+                if b <= -1080.0 || a >= 2160.0 {
+                    continue;
+                }
+                let url = tallpic::strip_url(&pic.url, i);
+                let r = Rect::new(x, a, w, b - a);
+                if b <= 0.0 || a >= 1080.0 {
+                    // The screen before and after: ready when the user gets there.
+                    images::warm(images::FULL, &url, r.w, r.h);
+                } else if matches!(images::draw(p, images::FULL, &url, r, 0.0, Fit::Cover, ui::WHITE), images::Drawn::Loading) {
+                    missing = true;
+                }
+            }
+        }
+        if missing {
+            ui::spinner(p, cx.views.now_ms, 960.0, 540.0);
+        }
+        if max > 0.0 {
+            let len = (1000.0 * 1080.0 / (max + 1080.0)).max(40.0);
+            ui::fill(p, Rect::new(1900.0, 40.0, 6.0, 1000.0), 3.0, [1.0, 1.0, 1.0, 0.12]);
+            ui::fill(p, Rect::new(1900.0, 40.0 + (1000.0 - len) * self.scroll / max, 6.0, len), 3.0, ui::with_alpha(ui::WHITE, 0.6));
+        }
+        if self.target <= 0.0 {
+            common::key_hints(p, f.measure, cx, 1080.0, common::TALL_HINTS);
+        }
+        true
+    }
+
     /// Where a picture `iw` x `ih` goes at the current zoom; keeps it covering the screen while
     /// panning.
     fn zoomed(&mut self, (iw, ih): (f32, f32)) -> Rect {
