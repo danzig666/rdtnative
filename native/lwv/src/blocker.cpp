@@ -70,8 +70,9 @@ Text site(Text host) {
     for (size_t i = host.size(); i-- > 0 && n < 3;)
         if (host[i] == '.') dots[n++] = i;
     if (n < 2) return host;
-    const size_t top = host.size() - dots[0] - 1, second = dots[0] - dots[1] - 1;
-    if (top == 2 && second <= 3) return n < 3 ? host : host.substr(dots[2] + 1);
+    const Text second = host.substr(dots[1] + 1, dots[0] - dots[1] - 1);
+    static constexpr Text kShared[] = {"ac", "co", "com", "edu", "go", "gob", "gov", "gouv", "ltd", "me", "mil", "ne", "net", "nom", "or", "org", "plc", "sch"};
+    if (host.size() - dots[0] - 1 == 2 && std::find(std::begin(kShared), std::end(kShared), second) != std::end(kShared)) return n < 3 ? host : host.substr(dots[2] + 1);
     return host.substr(dots[1] + 1);
 }
 

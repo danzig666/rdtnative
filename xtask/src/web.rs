@@ -101,6 +101,15 @@ pub fn build(python: &str) -> Result<()> {
     Ok(())
 }
 
+/// Servers the lists let through whole, which a page read on a TV has no use for.
+const MORE_FILTERS: &str = "||app-measurement.com^$third-party
+||connect.facebook.net^$third-party
+||doubleclick.net^$third-party
+||googlesyndication.com^$third-party
+||optimizely.com^$third-party
+||tiqcdn.com^$third-party
+";
+
 /// What the package gets: (path in the app folder, contents, mode).
 pub fn files() -> Result<Vec<(String, Vec<u8>, u32)>> {
     if !wanted() {
@@ -119,7 +128,7 @@ pub fn files() -> Result<Vec<(String, Vec<u8>, u32)>> {
     let lists = third.join("filters");
     let text = |name: &str| std::fs::read_to_string(lists.join(name)).with_context(|| format!("reading {name} (run {SRC}/fetch.sh)"));
     let (ads, trackers) = (text("easylist.txt")?, text("easyprivacy.txt")?);
-    let compiled = crate::blocklist::compile(&[&ads, &trackers]);
+    let compiled = crate::blocklist::compile(&[&ads, &trackers, MORE_FILTERS]);
     println!("ad blocker: {} KiB", compiled.len() / 1024);
     out.push(("web/blocklist".into(), compiled, 0o644));
     let mut notices = Vec::new();
