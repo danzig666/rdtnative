@@ -1,8 +1,7 @@
 //! A web page as it looks, in the app: its text, pictures and links, drawn from what the page's own
-//! process sends (`crate::web`). Up and Down go to the next link or scroll, CH▲▼ go by the page, the
-//! pointer clicks and scrolls, OK opens the marked link (with none marked, the page's menu), Left past the
-//! last link that way is the menu, Right the comments of the post it came from, BACK the page before and
-//! then the app. A page that does not load offers another way to read it.
+//! process sends (`crate::web`). Up, Down and the wheel scroll, CH▲▼ go by the page, the pointer
+//! opens links, OK without the pointer and Left are the page's menu, Right the comments of the post it came
+//! from, BACK the page before and then the app. A page that does not load offers another way to read it.
 
 use super::common::{self, Color, Hint, State};
 use crate::host::{RdArg, RdFx, RdHost};
@@ -24,6 +23,8 @@ const G: GroupId = GroupId(1);
 const QR: Rect = Rect::new(735.0, 300.0, 450.0, 450.0);
 /// The page has this long to answer BACK (a script may hold it) before the app leaves it.
 const BACK_MS: u32 = 2500;
+/// What a notch of the wheel scrolls, of the screen's height: as much as Up and Down (`lwv-page`, "move").
+const NOTCH: f32 = 0.22;
 /// A press the page does not answer is forgotten after this long.
 const PRESS_MS: u32 = 8000;
 
@@ -48,13 +49,6 @@ enum Over {
     /// The page's menu, this row marked.
     Menu(usize),
     Qr,
-}
-
-/// What the marked link covers, in screen pixels of the document (of the screen when `fixed`).
-#[derive(Clone, Copy, PartialEq)]
-struct Mark {
-    at: Rect,
-    fixed: bool,
 }
 
 pub struct WebScreen {
@@ -85,7 +79,6 @@ pub struct WebScreen {
     turning: bool,
     /// Until the next key, scrolling is the page's own (a new document, or back where one was left): at once.
     jump: bool,
-    mark: Option<Mark>,
     /// A drop-down of the page is open: BACK closes it.
     list: bool,
     /// BACK was sent at this time and has not been answered.
@@ -122,7 +115,6 @@ impl WebScreen {
             to: (0.0, 0.0),
             turning: false,
             jump: true,
-            mark: None,
             list: false,
             asked_back: None,
             paused: false,
@@ -141,7 +133,6 @@ impl WebScreen {
         self.page = PageGl::default();
         self.failed = None;
         self.came = false;
-        self.mark = None;
         self.list = false;
         self.asked_back = None;
         self.opening = None;
@@ -180,7 +171,6 @@ impl WebScreen {
         self.loading = false;
         self.opening = None;
         self.pressed = None;
-        self.mark = None;
         self.over = Over::Menu(0);
     }
 
@@ -364,8 +354,6 @@ impl WebScreen {
                     self.at = self.to;
                 }
                 self.list = e["list"].as_bool().unwrap_or(false);
-                let n = |i: usize| e["focus"][i].as_f64().unwrap_or(0.0) as f32;
-                self.mark = e["focus"].is_array().then(|| Mark { at: Rect::new(n(0), n(1), n(2), n(3)), fixed: e["fixed"].as_bool().unwrap_or(false) });
             }
             // A link, before anything is asked of the site.
             "opening" => {
@@ -385,7 +373,6 @@ impl WebScreen {
                 self.failed = None;
                 self.turning = true;
                 self.title.clear();
-                self.mark = None;
                 self.url = word("url");
                 let status = e["status"].as_i64().unwrap_or(0);
                 if status >= 400 {
@@ -428,7 +415,7 @@ impl WebScreen {
             "edge" if !self.held => {
                 if e["dx"].as_i64() == Some(-1) {
                     self.over = Over::Menu(0);
-                } else if self.mark.is_none() {
+                } else {
                     self.comments(fx);
                 }
             }
@@ -453,10 +440,8 @@ impl WebScreen {
                 }
             }
             Over::Qr => fx.push(Fx::App(RdFx::OpenBrowser(self.url.clone()))),
-            Over::None if self.mark.is_some() || self.list => {
-                self.pressed = Some(cx.views.now_ms);
-                self.tell("activate");
-            }
+            // The marked row of the page's drop-down.
+            Over::None if self.list => self.tell("activate"),
             // Pressed again while the link is on its way.
             Over::None if self.opening.is_some() => {}
             Over::None => self.over = Over::Menu(0),
@@ -479,6 +464,12 @@ impl WebScreen {
                 if key == Key::Ok {
                     self.ok(cx, fx);
                 }
+            }
+            // The wheel comes as Up and Down without a key's codes: it scrolls what is under the pointer.
+            Over::None if matches!(key, Key::Up | Key::Down) && sym == 0 && wcode == 0 => {
+                let (x, y) = ui::pointer();
+                let by = if key == Key::Up { -NOTCH } else { NOTCH };
+                self.tell(&format!("wheel {x:.0} {y:.0} {:.0}", by * self.view.1));
             }
             Over::None => {
                 let go = match key {
@@ -705,9 +696,9 @@ const HINTS: &[Hint] = &[
     (Some(Color::Green), "Text only"),
     (Some(Color::Yellow), "A\u{2212}"),
     (Some(Color::Blue), "A+"),
-    (None, "\u{2191}\u{2193} links, scroll"),
+    (None, "\u{2191}\u{2193} scroll"),
     (None, "CH\u{25B2}\u{25BC} page"),
-    (None, "OK opens the link"),
+    (None, "Pointer opens links"),
     (None, "\u{2190} menu"),
     (None, "BACK returns"),
 ];
@@ -755,17 +746,6 @@ impl Screen<RdHost> for WebScreen {
             p.rect(Rect::new(0.0, 0.0, w, h), 0.0, bg, bg, 0.0);
             let scope = plx_ui::screen::ClipScope::open_in(p, Rect::new(0.0, 0.0, w, h));
             self.page.draw(self.at.0, self.at.1, w, h);
-            if let Some(k) = self.mark.filter(|_| self.over == Over::None && !self.turning) {
-                let (dx, dy) = if k.fixed { (0.0, 0.0) } else { (self.at.0.round(), self.at.1.round()) };
-                let r = Rect::new(k.at.x - dx - 6.0, k.at.y - dy - 4.0, k.at.w + 12.0, k.at.h + 8.0);
-                // A dark line around the accent's: it shows on any page.
-                p.rring(Rect::new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0), 10.0, 2.0, [0.0, 0.0, 0.0, 0.55]);
-                p.rring(r, 8.0, 4.0, ui::accent());
-                if self.pressed.is_some() || self.opening.is_some() {
-                    let a = ui::accent();
-                    ui::fill(p, r, 8.0, [a[0], a[1], a[2], 0.35]);
-                }
-            }
             drop(scope);
             // How far down.
             let full = self.page.height();

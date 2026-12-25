@@ -29,13 +29,16 @@ if [ ! -d third_party/libwebp ]; then
     rm "$f"
 fi
 # The ad blocker's lists, as they are today: they change daily. Delete third_party/filters to have newer ones.
-if [ ! -d third_party/filters ]; then
+if [ ! -f third_party/filters/easylist-cookies.txt ]; then
     rm -rf third_party/filters.tmp
     mkdir third_party/filters.tmp
     for f in easylist easyprivacy; do
         curl -fsSL -o "third_party/filters.tmp/$f.txt" "https://easylist.to/easylist/$f.txt"
         grep -q '^! Title: Easy' "third_party/filters.tmp/$f.txt"
     done
+    curl -fsSL -o third_party/filters.tmp/easylist-cookies.txt https://secure.fanboy.co.nz/fanboy-cookiemonster.txt
+    grep -q '^! Title: Easylist Cookie' third_party/filters.tmp/easylist-cookies.txt
+    rm -rf third_party/filters
     mv third_party/filters.tmp third_party/filters
 fi
 echo "native/lwv: sources ready"

@@ -27,6 +27,8 @@ enum Step {
     Hold(u32, u32, u32),
     Move(f32, f32),
     Wheel(f32),
+    /// Notches of the Magic Remote's wheel, as the TV sends them (> 0 up).
+    Notch(i32),
     Click(f32, f32),
     ReleasePointer,
     Release(u32, u32),
@@ -79,6 +81,7 @@ fn parse(tok: &str) -> Option<Step> {
         t if t.starts_with("key:") => Step::Key(t[4..].parse().ok()?, 0),
         "exit" => Step::Exit,
         t if t.starts_with("wait:") => Step::Wait(t[5..].parse().ok()?),
+        t if t.starts_with("notch:") => Step::Notch(t[6..].parse().ok()?),
         t if t.starts_with("wheel:") => Step::Wheel(t[6..].parse().ok()?),
         t if t.starts_with("move:") || t.starts_with("click:") => {
             let (kind, rest) = t.split_once(':')?;
@@ -197,6 +200,11 @@ impl Remote {
                 }
                 Step::Wheel(dy) => {
                     out.push(crate::input::wheel_event(dy, now));
+                    self.not_before = now.ms + KEY_GAP_MS;
+                    break;
+                }
+                Step::Notch(dy) => {
+                    out.extend(crate::input::wheel(dy, now));
                     self.not_before = now.ms + KEY_GAP_MS;
                     break;
                 }

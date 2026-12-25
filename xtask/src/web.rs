@@ -101,6 +101,44 @@ pub fn build(python: &str) -> Result<()> {
     Ok(())
 }
 
+/// The cookie notices many sites share. Their scripts put them in, so the page's markup does not name them
+/// and they are hidden on every page.
+const CONSENT: &[&str] = &[
+    "#onetrust-consent-sdk",
+    "#didomi-host",
+    "#CybotCookiebotDialog",
+    "#CybotCookiebotDialogBodyUnderlay",
+    "#usercentrics-root",
+    "#usercentrics-cmp-ui",
+    ".qc-cmp2-container",
+    "#qc-cmp2-container",
+    "div[id^=\"sp_message_container_\"]",
+    "#cmpbox",
+    "#cmpbox2",
+    "#cmpwrapper",
+    ".fc-consent-root",
+    "#truste-consent-track",
+    ".truste_overlay",
+    ".truste_box_overlay",
+    "#iubenda-cs-banner",
+    "#cookiescript_injected",
+    "#cookiescript_injected_wrapper",
+    ".osano-cm-window",
+    "#axeptio_overlay",
+    "#tarteaucitronRoot",
+    "#gdpr-consent-tool-wrapper",
+    "#cookie-law-info-bar",
+    ".cky-consent-container",
+    ".cky-overlay",
+    "#cmplz-cookiebanner-container",
+    "#BorlabsCookieBox",
+    "#cc-main",
+    ".cc-window",
+    "#cookie-notice",
+    "#ketch-consent-banner",
+    "#transcend-consent-manager",
+    "#shopify-pc__banner",
+];
 /// Servers the lists let through whole, which a page read on a TV has no use for.
 const MORE_FILTERS: &str = "||app-measurement.com^$third-party
 ||connect.facebook.net^$third-party
@@ -127,8 +165,8 @@ pub fn files() -> Result<Vec<(String, Vec<u8>, u32)>> {
     }
     let lists = third.join("filters");
     let text = |name: &str| std::fs::read_to_string(lists.join(name)).with_context(|| format!("reading {name} (run {SRC}/fetch.sh)"));
-    let (ads, trackers) = (text("easylist.txt")?, text("easyprivacy.txt")?);
-    let compiled = crate::blocklist::compile(&[&ads, &trackers, MORE_FILTERS]);
+    let (ads, trackers, cookies) = (text("easylist.txt")?, text("easyprivacy.txt")?, text("easylist-cookies.txt")?);
+    let compiled = crate::blocklist::compile(&[&ads, &trackers, &cookies, MORE_FILTERS], CONSENT);
     println!("ad blocker: {} KiB", compiled.len() / 1024);
     out.push(("web/blocklist".into(), compiled, 0o644));
     let mut notices = Vec::new();
@@ -138,7 +176,7 @@ pub fn files() -> Result<Vec<(String, Vec<u8>, u32)>> {
         notices.extend(text);
         notices.extend(b"\n\n");
     }
-    notices.extend(b"==== web/blocklist ====\n\nCompiled from EasyList and EasyPrivacy by The EasyList authors (https://easylist.to/), used under the\nGNU General Public License, version 3 or later.\n\n");
+    notices.extend(b"==== web/blocklist ====\n\nCompiled from EasyList, EasyPrivacy and the EasyList Cookie List by The EasyList authors (https://easylist.to/), used under the\nGNU General Public License, version 3 or later.\n\n");
     out.push(("web/LICENSES-lwv-page.txt".into(), notices, 0o644));
     Ok(out)
 }

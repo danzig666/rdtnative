@@ -161,7 +161,7 @@ pub const OPTS: &[Opt] = &[
     Opt {
         key: "web_block_ads",
         label: "Block ads in web pages",
-        help: "Leaves out ads and trackers, by the EasyList and EasyPrivacy lists. Turn it off if a site does not work.",
+        help: "Leaves out ads, trackers and cookie notices (without agreeing to them), by the EasyList lists. Turn it off if a site does not work.",
         values: ON_OFF,
         default: "on",
     },

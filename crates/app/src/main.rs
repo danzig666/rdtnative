@@ -286,6 +286,8 @@ fn main() {
                     sdl::SDL_MOUSEWHEEL => {
                         // One notch = one row (lists and the keyboard step by focus).
                         let dy = input::rd_i32(&ev, 20);
+                        // The pointer is in use: it stays (a link scrolled under it can be clicked).
+                        cursor_motion_at = now;
                         if dy != 0 && now.wrapping_sub(last_wheel) > 110 {
                             last_wheel = now;
                             for _ in 0..WHEEL_ROWS.load(std::sync::atomic::Ordering::Relaxed).max(1) {

@@ -27,9 +27,12 @@ class Blocker {
     bool blocks(lwv::RequestKind kind, const std::string &url, const std::string &page) const;
     // The style sheet that hides the ads of the document at `url`, for `html` its markup ("": only what the lists
     // have for the site, and what needs no markup to tell).
-    std::string hiding(const std::string &url, const std::string &html) const;
+    std::string hiding(const std::string &url, const std::string &html) const { return hiding(url, html, false); }
+    // Only what the words in `words` (classes and ids that came later) add to that.
+    std::string hiding_more(const std::string &url, const std::string &words) const { return hiding(url, words, true); }
 
  private:
+    std::string hiding(const std::string &url, const std::string &html, bool words_only) const;
     std::string_view section(const char *name) const;
     const char *data_ = nullptr;
     size_t size_ = 0;

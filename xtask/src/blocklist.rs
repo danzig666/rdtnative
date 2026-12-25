@@ -1,4 +1,4 @@
-//! Compiles ad filter lists (EasyList, EasyPrivacy: Adblock Plus syntax) into one file the page viewer
+//! Compiles ad filter lists (EasyList, EasyPrivacy, the EasyList Cookie List: Adblock Plus syntax) into one file the page viewer
 //! searches as it is, without reading it in: a page starts a process of its own, so there is no time to
 //! parse lists on the TV (`native/lwv/src/blocker.cpp` has the other half).
 //!
@@ -240,8 +240,12 @@ fn topmost(hosts: &BTreeSet<String>, also: &BTreeSet<String>) -> BTreeSet<String
     hosts.iter().filter(|h| !above(h) && !also.contains(*h)).cloned().collect()
 }
 
-pub fn compile(lists: &[&str]) -> Vec<u8> {
+/// `always`: selectors hidden whether or not the markup has them.
+pub fn compile(lists: &[&str], always: &[&str]) -> Vec<u8> {
     let mut l = Lists::default();
+    for selector in always {
+        l.add("words", format!("\t{selector}"));
+    }
     for line in lists.iter().flat_map(|t| t.lines()).map(str::trim) {
         if line.is_empty() || line.starts_with(['!', '[']) {
             continue;
@@ -315,7 +319,7 @@ mod tests {
 
     #[test]
     fn servers_and_patterns() {
-        let out = compile(&["[Adblock Plus 2.0]\n! note\n||ads.example^\n||x.ads.example^\n||track.example^$third-party\n||pop.example^$popup\n-banner-ad.$image,domain=a.com|~b.a.com\n@@||ads.example/ok.js$script\n/^https?:\\/\\/x/$script\n||odd.example^$csp=x\n@@||shop.example^$generichide\n"]);
+        let out = compile(&["[Adblock Plus 2.0]\n! note\n||ads.example^\n||x.ads.example^\n||track.example^$third-party\n||pop.example^$popup\n-banner-ad.$image,domain=a.com|~b.a.com\n@@||ads.example/ok.js$script\n/^https?:\\/\\/x/$script\n||odd.example^$csp=x\n@@||shop.example^$generichide\n"], &[]);
         assert_eq!(section(&out, "hosts"), ["ads.example"]);
         assert_eq!(section(&out, "hosts3"), ["track.example"]);
         assert_eq!(section(&out, "block"), ["banner\t\t2\ta.com|~b.a.com\t-banner-ad."]);
@@ -325,8 +329,8 @@ mod tests {
 
     #[test]
     fn hiding_rules() {
-        let out = compile(&["##.ad-box\n###top_ad\n##.shown\n#@#.shown\n##a[href^=\"https://go.adsite.com/\"]\n##div[id^=\"google_ads\"]\na.com,~b.a.com##.promo\n~c.com##.ad.big\na.com#?#.x:-abp-has(b)\nd.com#@#.ad-box\n"]);
-        assert_eq!(section(&out, "words"), ["\tdiv[id^=\"google_ads\"]", "ad\t.ad.big", "ad-box\t.ad-box", "adsite\ta[href^=\"https://go.adsite.com/\"]", "top_ad\t#top_ad"]);
+        let out = compile(&["##.ad-box\n###top_ad\n##.shown\n#@#.shown\n##a[href^=\"https://go.adsite.com/\"]\n##div[id^=\"google_ads\"]\na.com,~b.a.com##.promo\n~c.com##.ad.big\na.com#?#.x:-abp-has(b)\nd.com#@#.ad-box\n"], &["#consent"]);
+        assert_eq!(section(&out, "words"), ["\t#consent", "\tdiv[id^=\"google_ads\"]", "ad\t.ad.big", "ad-box\t.ad-box", "adsite\ta[href^=\"https://go.adsite.com/\"]", "top_ad\t#top_ad"]);
         assert_eq!(section(&out, "sites"), ["a.com\t.promo"]);
         assert_eq!(section(&out, "show"), ["b.a.com\t.promo", "c.com\t.ad.big", "d.com\t.ad-box"]);
     }

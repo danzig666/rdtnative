@@ -11,7 +11,7 @@ hangs, crashes or needs too much memory costs this process, not the app.
 - `src/paint.cpp`, `src/text.cpp`, `src/pictures.cpp`: display list to quads, the glyph atlas, PNG/JPEG/WebP
 - `src/net_rules.cpp`: public addresses only (checked for each connection, so redirects and pictures too),
   links the app opens itself, ad hosts, old character sets
-- `src/blocker.cpp`: the ad blocker: requests not made and elements hidden, by EasyList and EasyPrivacy as
+- `src/blocker.cpp`: the ad blocker: requests not made and elements hidden, by EasyList, EasyPrivacy and the EasyList Cookie List as
   `cargo xtask ipk` compiled them (`xtask/src/blocklist.rs`; `fetch.sh` gets the lists). Not done: rules that are
   regular expressions, replace what is loaded, or need more than CSS
 - `src/wire.hpp`: the messages (little endian; `crates/app/src/web/wire.rs` reads them)

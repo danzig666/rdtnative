@@ -244,7 +244,7 @@ bool Blocker::blocks(lwv::RequestKind kind, const std::string &address, const st
     return important || !any(section("allow"));
 }
 
-std::string Blocker::hiding(const std::string &url, const std::string &html) const {
+std::string Blocker::hiding(const std::string &url, const std::string &html, bool words_only) const {
     const std::string host = host_of(url);
     if (data_ == nullptr || host.empty()) return {};
     const auto listed = [&](const char *name) { return upwards(host, [&](Text h) { return has(section(name), h); }); };
@@ -261,11 +261,11 @@ std::string Blocker::hiding(const std::string &url, const std::string &html) con
         upwards(any, [&](Text h) { return h != "*" && all(h); });
     };
     of_site("show", [&](Text sel) { shown.insert(sel); });
-    of_site("sites", [&](Text sel) { found.push_back(sel); });
+    if (!words_only) of_site("sites", [&](Text sel) { found.push_back(sel); });
     if (!listed("nogeneric")) {
         const Text words = section("words");
         const auto add = [&](Text sel) { return found.push_back(sel), false; };
-        each(words, Text(), add);
+        if (!words_only) each(words, Text(), add);
         std::unordered_set<Text> seen;
         const auto in_word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-'; };
         for (size_t i = 0; i < html.size();) {

@@ -1,0 +1,6 @@
+<!doctype html><title>Scrolling</title>
+<!-- Links close together, a box that scrolls by itself, a list: Up, Down and the wheel only scroll; a click opens. -->
+<body style="font:20px sans-serif;margin:20px">
+<div id=box style="float:right;width:400px;height:300px;overflow:auto;border:2px solid #000"><script>for (let i = 0; i < 60; i++) document.write('<p>box ' + i + '</p>')</script></div>
+<select><option>one<option>two<option>three</select>
+<script>for (let i = 0; i < 120; i++) document.write('<p><a href="b.html?' + i + '">link ' + i + '</a></p>')</script>

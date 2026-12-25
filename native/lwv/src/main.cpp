@@ -31,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -44,9 +45,6 @@
 #include "wire.hpp"
 
 using namespace helper;
-using lwv::render::Box;
-using lwv::render::FocusList;
-using lwv::render::Shift;
 using Clock = std::chrono::steady_clock;
 using std::chrono::milliseconds;
 
@@ -77,11 +75,6 @@ long available_kb() {
     return kb;
 }
 
-bool cut(Box &b, const Box &in) {  // what of b is inside `in`; false: nothing
-    const float x0 = std::max(b.x, in.x), y0 = std::max(b.y, in.y), x1 = std::min(b.x + b.w, in.x + in.w), y1 = std::min(b.y + b.h, in.y + in.h);
-    b = {x0, y0, x1 - x0, y1 - y0};
-    return b.w > 0 && b.h > 0;
-}
 
 std::string escaped(const std::string &s) {
     std::string out;
@@ -157,7 +150,6 @@ class Helper {
             if (returning_.exchange(false))
                 if (const auto it = left_.find(url); it != left_.end()) back_to_ = it->second;
             back_until_ = Clock::now() + milliseconds(12000);
-            focus_id_ = 0;
             fetching_ = true;
             failed_ = false;
             wire_.event("{\"t\":\"start\",\"url\":" + json_text(url) + "}");
@@ -195,6 +187,9 @@ class Helper {
     void document(const std::string &url, long status, const std::string &type, std::string &body) {
         at_ = hides_for_ = url;  // (redirected, perhaps)
         hides_.clear();
+        hidden_later_.clear();
+        looked_ = 0;
+        came_ = Clock::now();
         std::string kind = type.substr(0, type.find(';'));
         while (!kind.empty() && kind.back() == ' ') kind.pop_back();
         std::transform(kind.begin(), kind.end(), kind.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -251,10 +246,11 @@ class Helper {
                     if (verbose_) std::fprintf(stderr, "%6ld ms: %zu ops, %.0f high, %ld kB\n", static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - born_).count()), page_->display_list()->ops.size(), static_cast<double>(page_->display_list()->height), resident_kb());
                     tell_title();
                 }
-                page_->update_focus_list();
+                page_->update_focus_list();  // (wheel_is_ours() goes by it)
                 // A page with much going on would otherwise be laid out again nonstop: at most a quarter of a core.
                 gap = std::clamp(std::chrono::duration_cast<milliseconds>((Clock::now() - now) * 3), milliseconds(30), milliseconds(1000));
             }
+            hide_later();
             come_back();
             tell();
             if (now - weighed >= milliseconds(500)) {
@@ -351,6 +347,26 @@ class Helper {
         hurry_ = true;
     }
 
+    // What the page's scripts have put near the top of its tree since (cookie notices, mostly) is hidden too, by the
+    // rules for its classes and ids. A few looks, not a watch: laying out is dear enough on the TV.
+    void hide_later() {
+        static constexpr int kLooks[] = {700, 1500, 3000, 5000, 8000, 12000, 20000};
+        const auto due = [this] { return looked_ < std::size(kLooks) && Clock::now() - came_ >= milliseconds(kLooks[looked_]); };
+        if (!blocking_ || !blocker_.loaded() || leaving_ || fetching_ || fresh_ || !due()) return;
+        while (due()) ++looked_;
+        const std::string words = browser_->evaluate(
+            "(function(){var q=document.body?[[document.body,0]]:[],s=new Set();for(var i=0;i<q.length&&i<1500;i++){var e=q[i][0],d=q[i][1],c=e.getAttribute('class');"
+            "if(e.id)s.add(String(e.id));if(c)c.split(/\\s+/).forEach(function(w){s.add(w)});if(d<6)for(var k=e.firstElementChild;k;k=k.nextElementSibling)q.push([k,d+1])}"
+            "return Array.from(s).join(' ')})()");
+        if (words.rfind("Error:", 0) == 0) return;
+        std::istringstream lines(blocker_.hiding_more(hides_for_, words));
+        std::string css;
+        for (std::string line; std::getline(lines, line);)
+            if (("\n" + hides_).find("\n" + line + "\n") == std::string::npos && hidden_later_.insert(line).second) css += line + "\n";
+        if (verbose_) std::fprintf(stderr, "later: %zu bytes of words, %zu of rules\n", words.size(), css.size());
+        if (!css.empty()) browser_->evaluate("(function(t){var s=document.createElement('style');s.textContent=t;(document.head||document.documentElement).appendChild(s)})(" + json_text(css) + ")");
+    }
+
     // Back on a page: to where it was scrolled, once it is long enough again.
     void come_back() {
         const float to = back_to_;
@@ -365,51 +381,17 @@ class Helper {
         }
     }
 
-    // Any thread: where the page is scrolled and what has the focus, when that changed.
+    // Any thread: where the page is scrolled and whether a drop-down is open, when that changed.
     void tell() {
-        std::lock_guard<std::mutex> lock(focus_mutex_);
+        std::lock_guard<std::mutex> lock(told_mutex_);
         const float z = zoom_, sx = page_->scroll_x(), sy = page_->scroll_y();
-        const auto fl = page_->focus_list();
-        sync(*fl);
-        const Box screen{sx, sy, static_cast<float>(css_w_), static_cast<float>(css_h_)};
         std::ostringstream o;
         o << "{\"t\":\"view\",\"x\":" << std::lround(sx * z) << ",\"y\":" << std::lround(sy * z) << ",\"list\":" << (page_->list_open() ? "true" : "false");
-        if (const auto *f = focused(*fl); f != nullptr && !page_->list_open()) {
-            const auto now = lwv::render::sticky_shifts(fl->sticks, screen);
-            Box at = in_document(*f, screen, now);
-            bool shows = true;
-            for (int i = f->scroller; i >= 0 && shows; i = fl->scrollers[static_cast<size_t>(i)].parent) shows = cut(at, in_document(fl->scrollers[static_cast<size_t>(i)], screen, now));
-            const bool on = shows && at.y + at.h > sy && at.y < sy + screen.h && at.x + at.w > sx && at.x < sx + screen.w;
-            if (on) {
-                const float ox = f->fixed ? sx : 0, oy = f->fixed ? sy : 0;
-                o << ",\"focus\":[" << std::lround((at.x - ox) * z) << "," << std::lround((at.y - oy) * z) << "," << std::lround(at.w * z) << "," << std::lround(at.h * z) << "],\"fixed\":" << (f->fixed ? "true" : "false")
-                  << ",\"text\":" << (f->text ? "true" : "false");
-            }
-        }
         o << "}";
         std::string s = o.str();
         if (s == told_) return;
         told_ = s;
         wire_.event(s);
-    }
-
-    // A focusable's box in the document as it is scrolled now (a fixed one's is in the viewport).
-    template <class T>
-    static Box in_document(const T &i, const Box &screen, const std::vector<Shift> &shifts) {
-        Box b = i.box;
-        const Shift s = i.fixed ? Shift{screen.x, screen.y} : i.stick >= 0 && i.stick < static_cast<int>(shifts.size()) ? shifts[static_cast<size_t>(i.stick)] : Shift{};
-        b.x += s.x;
-        b.y += s.y;
-        return b;
-    }
-    void sync(const FocusList &fl) {
-        if (fl.page_moves != page_moves_) page_moves_ = fl.page_moves, focus_id_ = fl.focused;
-    }
-    const FocusList::Item *focused(const FocusList &fl) const {
-        const uintptr_t id = focus_id_;
-        for (const auto &f : fl.items)
-            if (f.id == id && id != 0) return &f;
-        return nullptr;
     }
 
     void post(std::function<void()> fn) {
@@ -472,36 +454,23 @@ class Helper {
             in >> dx >> dy;
             if (page->list_open()) {
                 if (dy != 0) post([page, dy] { page->list_move(dy); });
-            } else if (!move_focus(dx, dy, vh * 0.12f)) {
-                const float x = page->scroll_x();
-                page->scroll_by(static_cast<float>(dx) * vh * 0.22f, static_cast<float>(dy) * vh * 0.22f);
+            } else {
+                // The arrow keys scroll; links are for the pointer.
+                const float x = page->scroll_x(), y = page->scroll_y(), by = static_cast<float>(dy) * vh * 0.22f;
+                page->scroll_by(static_cast<float>(dx) * vh * 0.22f, by);
                 // Nothing more that way: the app has its menu there.
                 if (dx != 0 && page->scroll_x() == x) wire_.event("{\"t\":\"edge\",\"dx\":" + std::to_string(dx) + "}");
+                // The page itself does not scroll (any more): what does in the middle of the screen, as with the wheel.
+                if (dy != 0 && page->scroll_y() == y && page->wheel_is_ours()) post([this, page, by] { page->wheel(static_cast<float>(css_w_) / 2, static_cast<float>(css_h_) / 2, 0, by); });
             }
         } else if (what == "page") {
             int d = 0;
             in >> d;
             if (page->list_open()) post([page, d] { page->list_move(d * 8); });
             else page->scroll_by(0, static_cast<float>(d) * vh * 0.86f);
-        } else if (what == "activate") {
-            if (!page->list_open()) {
-                std::string to;
-                {
-                    std::lock_guard<std::mutex> lock(focus_mutex_);
-                    const auto fl = page->focus_list();
-                    sync(*fl);
-                    if (const auto *f = focused(*fl); f != nullptr) to = f->link;
-                }
-                if (!to.empty()) return leave_for(to);
-            }
-            first([this, page] {
-                if (page->list_open()) return page->list_choose();
-                const uintptr_t id = focus_id_;
-                if (id == 0) return;
-                page->focus(id);
-                page->activate();
-                typed();
-                wire_.event("{\"t\":\"pressed\"}");
+        } else if (what == "activate") {  // the marked row of an open drop-down
+            first([page] {
+                if (page->list_open()) page->list_choose();
             });
         } else if (what == "click" || what == "hover") {
             float x = 0, y = 0;
@@ -575,116 +544,6 @@ class Helper {
         if (page_->focused_is_text()) wire_.event("{\"t\":\"typing\"}");
     }
 
-    // The arrow keys move the focus to the nearest focusable element that way, if it is on screen or within
-    // `reach` of it; false (scroll instead) when there is none.
-    bool move_focus(int dx, int dy, float reach) {
-        lwv::render::Page *page = page_.get();
-        const auto dl = page->focus_list();
-        if (dl->items.empty() || (dx == 0 && dy == 0)) return false;
-        std::lock_guard<std::mutex> lock(focus_mutex_);
-        sync(*dl);
-        const auto vw = static_cast<float>(css_w_), vh = static_cast<float>(css_h_);
-        const float sx = page->scroll_x(), sy = page->scroll_y();
-        const Box screen{sx, sy, vw, vh};
-        const auto shifts = lwv::render::sticky_shifts(dl->sticks, screen);
-        const auto *f = focused(*dl);
-        const Box at = f != nullptr ? in_document(*f, screen, shifts) : Box{};
-        const bool on_screen = f != nullptr && at.y + at.h > sy && at.y < sy + vh && at.x + at.w > sx && at.x < sx + vw;
-        if (dx != 0 && !on_screen) return false;  // Left and Right go between links, not to a first one
-        // From the focused element if it shows, else from the screen's edge behind the move.
-        const Box cur = on_screen ? at : dy > 0 ? Box{sx, sy - 1, vw, 0} : dy < 0 ? Box{sx, sy + vh + 1, vw, 0} : dx > 0 ? Box{sx - 1, sy, 0, vh} : Box{sx + vw + 1, sy, 0, vh};
-        const float ccx = cur.x + cur.w / 2, ccy = cur.y + cur.h / 2;
-        const auto &scrollers = dl->scrollers;
-        const auto parent = [&](int i) { return scrollers[static_cast<size_t>(i)].parent; };
-        const auto within = [&](const FocusList::Item &c, int scroller) {
-            for (int i = c.scroller; i >= 0; i = parent(i))
-                if (i == scroller) return true;
-            return false;
-        };
-        // The nearest that way: of what is in `scroller`, shown or not; of the whole page (-1) what shows in whatever
-        // scrolls it.
-        const auto nearest = [&](int scroller) {
-            const FocusList::Item *best = nullptr;
-            float best_d = 0;
-            for (const auto &c : dl->items) {
-                if (on_screen && c.id == f->id) continue;
-                Box b = in_document(c, screen, shifts);
-                if (scroller >= 0) {
-                    if (!within(c, scroller) || (c.scrolls && c.scroller == scroller)) continue;
-                } else {
-                    bool shows = true;
-                    for (int i = c.scroller; i >= 0 && shows; i = parent(i)) shows = cut(b, in_document(scrollers[static_cast<size_t>(i)], screen, shifts));
-                    if (!shows) continue;
-                }
-                // Coming in from the edge of a scrolled page: what goes on with the text, not a header that follows it.
-                if (!on_screen && sy > 0 && (c.fixed || (c.stick >= 0 && b.y > c.box.y + 1))) continue;
-                // Fixed and off the screen (a menu that slides in): scrolling does not bring it.
-                if (c.fixed && (b.x >= sx + vw || b.x + b.w <= sx || b.y >= sy + vh || b.y + b.h <= sy)) continue;
-                const float cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-                float primary = 0, ortho = 0;
-                if (dy != 0) {
-                    if (dy > 0 ? (b.y < cur.y + 1 || cy <= ccy) : (b.y + b.h > cur.y + cur.h - 1 || cy >= ccy)) continue;
-                    primary = dy > 0 ? b.y - (cur.y + cur.h) : cur.y - (b.y + b.h);
-                    ortho = std::max({0.0f, b.x - (cur.x + cur.w), cur.x - (b.x + b.w)});
-                } else {
-                    if (dx > 0 ? (b.x < cur.x + 1 || cx <= ccx) : (b.x + b.w > cur.x + cur.w - 1 || cx >= ccx)) continue;
-                    primary = dx > 0 ? b.x - (cur.x + cur.w) : cur.x - (b.x + b.w);
-                    ortho = std::max({0.0f, b.y - (cur.y + cur.h), cur.y - (b.y + b.h)});
-                }
-                const float d = std::max(0.0f, primary) + 2 * ortho;
-                if (best == nullptr || d < best_d) best = &c, best_d = d;
-            }
-            return best;
-        };
-        const auto take = [&](const FocusList::Item *item) {
-            const uintptr_t id = item->id;
-            focus_id_ = id;
-            post([page, id] {
-                page->focus(id);
-                page->reveal(id, 40);
-            });
-            return true;
-        };
-        // In something that scrolls: first what is in it, then it scrolls to its end, then what is around it.
-        for (int i = on_screen ? f->scroller : -1; i >= 0; i = parent(i)) {
-            const auto &sc = scrollers[static_cast<size_t>(i)];
-            const Box in = in_document(sc, screen, shifts);
-            const auto *to = nearest(i);
-            const float left = dy != 0 ? 0 : dx > 0 ? sc.max_left - sc.left : sc.left - sc.min_left;
-            const float down = dx != 0 ? 0 : dy > 0 ? sc.max_top - sc.top : sc.top;
-            const bool more = left > 0.5f || down > 0.5f;
-            if (to != nullptr) {
-                const Box b = in_document(*to, screen, shifts);
-                const float rx = in.w * 0.3f, ry = in.h * 0.3f;
-                if (!more || (b.y <= in.y + in.h + ry && b.y + b.h >= in.y - ry && b.x <= in.x + in.w + rx && b.x + b.w >= in.x - rx)) return take(to);
-            }
-            if (more) {
-                const uintptr_t id = sc.id;
-                const float by_x = static_cast<float>(dx) * in.w * 0.3f, by_y = static_cast<float>(dy) * in.h * 0.3f;
-                post([page, id, by_x, by_y] { page->scroll_element(id, by_x, by_y); });
-                return true;
-            }
-        }
-        const FocusList::Item *best = nearest(-1);
-        if (best == nullptr) return false;
-        const Box b = in_document(*best, screen, shifts);
-        if (b.y > sy + vh + reach || b.y + b.h < sy - reach || b.x > sx + vw + reach || b.x + b.w < sx - reach) return false;
-        if (best->scroller >= 0 && !best->scrolls) return take(best);
-        const uintptr_t id = best->id;
-        focus_id_ = id;
-        post([page, id] { page->focus(id); });
-        const float m = 40;
-        float nx = sx, ny = sy;
-        if (!best->fixed) {
-            if (b.y < sy + m) ny = b.y - m;
-            else if (b.y + b.h > sy + vh - m) ny = std::min(b.y - m, b.y + b.h - vh + m);
-            if (b.x < sx) nx = b.x - m;
-            else if (b.x + b.w > sx + vw) nx = std::min(b.x - m, b.x + b.w - vw + m);
-        }
-        if (nx != sx || ny != sy) page->scroll_to(nx, ny);
-        return true;
-    }
-
     Setup set_;
     Wire wire_;
     Text text_;
@@ -697,15 +556,17 @@ class Helper {
     std::atomic<bool> hurry_{false}, repaint_{false}, hovering_{false}, returning_{false}, paused_{false}, fetching_{false}, images_{true};
     std::mutex pause_mutex_;
     std::condition_variable pause_cv_;
-    std::mutex focus_mutex_;  // page_moves_, told_
-    uint64_t page_moves_ = 0;
+    std::mutex told_mutex_;
+
     std::string told_;
-    std::atomic<uintptr_t> focus_id_{0};
     // Engine thread: where each page was left.
     std::string at_, title_;
     Blocker blocker_;
     bool blocking_ = true;
     std::string hides_, hides_for_;  // the document's style sheet of hidden ads
+    std::set<std::string> hidden_later_;  // the rules added to it by hide_later()
+    size_t looked_ = 0;
+    Clock::time_point came_{};
     bool failed_ = false, fresh_ = false, find_section_ = false, verbose_ = false;
     Clock::time_point waited_{};       // when early() last looked
     milliseconds early_gap_{700};
