@@ -116,6 +116,12 @@ pub fn files() -> Result<Vec<(String, Vec<u8>, u32)>> {
             out.push((format!("web/{name}"), std::fs::read(e.path())?, 0o644));
         }
     }
+    let lists = third.join("filters");
+    let text = |name: &str| std::fs::read_to_string(lists.join(name)).with_context(|| format!("reading {name} (run {SRC}/fetch.sh)"));
+    let (ads, trackers) = (text("easylist.txt")?, text("easyprivacy.txt")?);
+    let compiled = crate::blocklist::compile(&[&ads, &trackers]);
+    println!("ad blocker: {} KiB", compiled.len() / 1024);
+    out.push(("web/blocklist".into(), compiled, 0o644));
     let mut notices = Vec::new();
     for (name, file) in NOTICES {
         let text = std::fs::read(third.join(file)).with_context(|| format!("reading the licence of {name}"))?;
@@ -123,6 +129,7 @@ pub fn files() -> Result<Vec<(String, Vec<u8>, u32)>> {
         notices.extend(text);
         notices.extend(b"\n\n");
     }
+    notices.extend(b"==== web/blocklist ====\n\nCompiled from EasyList and EasyPrivacy by The EasyList authors (https://easylist.to/), used under the\nGNU General Public License, version 3 or later.\n\n");
     out.push(("web/LICENSES-lwv-page.txt".into(), notices, 0o644));
     Ok(out)
 }

@@ -1,8 +1,17 @@
 diff --git a/include/lightwebview.hpp b/include/lightwebview.hpp
-index a2a697c..3149b38 100644
+index a2a697c..88d7544 100644
 --- a/include/lightwebview.hpp
 +++ b/include/lightwebview.hpp
-@@ -110,6 +110,14 @@ struct Options {
+@@ -104,12 +104,23 @@ struct Options {
+     int script_timeout_ms = 10000;  // open(): longest a single script, task or timer may run
+     int max_frames = 8;             // iframes loaded, nested included
+     size_t memory_limit = 0;        // of scripts, in bytes; 0: a sixth of the device's, from 256 MB to 1 GB
++    // CSS the app adds to a document's own (an ad blocker's, say), by the document's address. Asked each time its
++    // styles are put together.
++    std::function<std::string(const std::string &url)> page_css;
+     std::string block_regex;        // requests whose URL matches are not made (ads, analytics)
+     // Called for every request, before it is made; return false to block it.
+     std::function<bool(const RequestInfo &)> on_request;
      // Looks host names up in place of the system (any thread; shared by every browser of the process):
      // comma-separated addresses, "" for the system's own lookup, "!" when the name does not exist.
      std::function<std::string(const std::string &host)> resolve_host;
@@ -17,7 +26,7 @@ index a2a697c..3149b38 100644
      // Called after on_request allowed it; true: `out` is the answer and the request is not made.
      std::function<bool(const RequestInfo &, ServedResponse &out)> on_intercept;
      std::function<void(const std::string &level, const std::string &text)> on_console;
-@@ -142,6 +150,12 @@ struct Options {
+@@ -142,6 +153,12 @@ struct Options {
      // A navigation of the main document the page asked for (links, forms, location, history): false
      // cancels it (an app opening it elsewhere, say). Not asked for open() and back() from the host.
      std::function<bool(const std::string &url)> on_navigation;
@@ -30,7 +39,7 @@ index a2a697c..3149b38 100644
      // The page called lwvHost.postMessage(text) (main document; text is a string, JSON if the page
      // wants structure). The host answers with Browser::post_message.
      std::function<void(const std::string &text)> on_host_message;
-@@ -213,6 +227,16 @@ class Browser {
+@@ -213,6 +230,16 @@ class Browser {
      // The main document again, as location.reload() does: its URL fetched again, or the markup the app
      // gave (open_html) parsed again; no history entry.
      void reload();
@@ -712,10 +721,19 @@ index 7401a09..c275a67 100644
      // and kept there when it is not null.
      static HttpResponse perform(const HttpRequest &request, CookieJar *jar, const std::string &user_agent, HttpCache *cache = nullptr);
 diff --git a/src/render/page.cpp b/src/render/page.cpp
-index d1a3a39..2ab3eb2 100644
+index d1a3a39..dc878c5 100644
 --- a/src/render/page.cpp
 +++ b/src/render/page.cpp
-@@ -2358,13 +2358,69 @@ class View : public litehtml::document_container {
+@@ -196,6 +196,8 @@ struct Page::Impl {
+         lxb_dom_node_t *canvas = nullptr;
+         float width = 0, height = 0;  // a canvas's own size
+         bool loading = false;
++        const void *asker = nullptr;  // the frame it was asked for, and which of its documents
++        uint64_t asked = 0;
+         // A picture's file, and its size, which is known without decoding it. It is decoded when it is drawn near the
+         // screen, no larger than it is shown needs, and let go when it is far away (pixels(), let_go()).
+         std::shared_ptr<const std::string> bytes;
+@@ -2358,13 +2360,69 @@ class View : public litehtml::document_container {
      void on_anchor_click(const char *, const litehtml::element::ptr &) override {}
      void on_mouse_event(const litehtml::element::ptr &, litehtml::mouse_event) override {}
      void set_cursor(const char *) override {}
@@ -788,7 +806,15 @@ index d1a3a39..2ab3eb2 100644
          }
      }
      void import_css(std::string &text, const std::string &url, std::string &baseurl) override {
-@@ -3400,13 +3456,15 @@ bool View::update() {
+@@ -2862,6 +2920,7 @@ void View::build() {
+             if (adopted.insert(tree).second) doc_->add_stylesheet(own_css(text).c_str(), frame_->base_url.c_str(), "", nullptr, tree);
+         }
+     }
++    if (page_.b.opt.page_css) css += "\n" + page_.b.opt.page_css(frame_->url);
+     gather_faces();
+     static const std::string agent = std::string(litehtml::master_css) + kAgentCss;
+     doc_->finalize_from_external_root(top, agent, css);
+@@ -3400,13 +3459,15 @@ bool View::update() {
          }
      }
      if (!sibling_sel_.empty()) {
@@ -810,7 +836,30 @@ index d1a3a39..2ab3eb2 100644
          }
      }
      for (auto &pr : probes) pr.before = pr.test();
-@@ -3966,7 +4024,8 @@ void Page::Impl::take_sheets() {
+@@ -3772,14 +3833,19 @@ size_t Page::Impl::image_id(Frame *f, const std::string &src, const std::string
+         e.url = key;
+     }
+     auto it = image_index.find(key);
+-    if (it != image_index.end()) {
++    // One that did not come is asked for again once the frame has loaded a document anew (a reload).
++    const bool again = it != image_index.end() && images[it->second].kind == ImageEntry::Kind::Url && !images[it->second].bytes && !images[it->second].image &&
++                       images[it->second].asker == f && images[it->second].asked != f->generation;
++    if (it != image_index.end() && !again) {
+         ImageEntry &old = images[it->second];
+         if (old.kind == ImageEntry::Kind::Frame) old.frame = e.frame;
+         return it->second + 1;
+     }
+-    const size_t index = images.size();
+-    images.push_back(e);
++    const size_t index = again ? it->second : images.size();
++    if (!again) images.push_back(e);
+     image_index[key] = index;
++    images[index].asker = f;
++    images[index].asked = f->generation;
+     if (e.kind != ImageEntry::Kind::Url) return index + 1;
+ 
+     // Fetched; the page is laid out again when its size is known.
+@@ -3966,7 +4032,8 @@ void Page::Impl::take_sheets() {
  void Page::Impl::wait_for_styles(Frame *f) {
      if (f != b.main || css_loading.empty()) return;
      std::unique_lock<std::mutex> lock(sheets->mutex);
@@ -820,7 +869,7 @@ index d1a3a39..2ab3eb2 100644
      lock.unlock();
      take_sheets();
  }
-@@ -4304,6 +4363,26 @@ static bool typed_into(lxb_dom_node_t *n) {
+@@ -4304,6 +4371,26 @@ static bool typed_into(lxb_dom_node_t *n) {
             type == "password" || type == "number";
  }
  
@@ -847,7 +896,7 @@ index d1a3a39..2ab3eb2 100644
  void Page::Impl::collect_focusables(View *v, FocusList &dl) {
      focus_nodes.clear(), focus_at.clear();
      if (Frame *on = active_frame(); on != nullptr && on->focused != nullptr && typed_into(on->focused)) {
-@@ -4331,6 +4410,10 @@ void Page::Impl::collect_focusables(View *v, FocusList &dl) {
+@@ -4331,6 +4418,10 @@ void Page::Impl::collect_focusables(View *v, FocusList &dl) {
      }
      has_scrollers = !dl.scrollers.empty();
      for (size_t i = 0; i < focus_nodes.size(); ++i) focus_at.emplace(focus_nodes[i].node, i);
@@ -858,7 +907,7 @@ index d1a3a39..2ab3eb2 100644
  }
  
  // Elements in frames come into the list as the main document's are: in document order, the frame's
-@@ -5435,6 +5518,16 @@ void Page::click(float x, float y) {
+@@ -5435,6 +5526,16 @@ void Page::click(float x, float y) {
      pointer_up(x, y);
  }
  

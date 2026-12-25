@@ -35,6 +35,7 @@ enum Act {
     Browser,
     Comments,
     Pictures,
+    Ads,
     Scripts,
     Smaller,
     Larger,
@@ -153,6 +154,7 @@ impl WebScreen {
             css_width: prefs.num("web_zoom").clamp(320, 3840) as u32,
             images: prefs.on("web_images"),
             scripts: prefs.on("web_scripts"),
+            block_ads: prefs.on("web_block_ads"),
             cache: Some(crate::store::data_file("web-cache")),
         };
         match Session::start(&setup) {
@@ -209,6 +211,7 @@ impl WebScreen {
             v.push((Act::Larger, tr("Larger text").to_string()));
             v.push((Act::Pictures, format!("{}: {}", tr("Pictures"), on("web_images"))));
         }
+        v.push((Act::Ads, format!("{}: {}", tr("Ad blocker"), on("web_block_ads"))));
         v.push((Act::Scripts, format!("{}: {}", tr("Scripts"), on("web_scripts"))));
         v.push((Act::Leave, tr("Back to Reddit").to_string()));
         v
@@ -229,6 +232,7 @@ impl WebScreen {
             Act::Qr => self.over = Over::Qr,
             Act::Comments => self.comments(fx),
             Act::Pictures => self.switch("web_images", "images", cx, fx),
+            Act::Ads => self.switch("web_block_ads", "ads", cx, fx),
             Act::Scripts => self.switch("web_scripts", "scripts", cx, fx),
             Act::Smaller => self.zoom(1, cx, fx),
             Act::Larger => self.zoom(-1, cx, fx),
@@ -257,15 +261,21 @@ impl WebScreen {
     fn switch(&mut self, pref: &'static str, command: &str, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
         let on = !cx.views.store.prefs.on(pref);
         fx.push(Fx::App(RdFx::SetPref(pref, if on { "on" } else { "off" }.into())));
-        let what = tr(if pref == "web_images" { "Pictures" } else { "Scripts" });
+        let what = tr(match pref {
+            "web_images" => "Pictures",
+            "web_block_ads" => "Ad blocker",
+            _ => "Scripts",
+        });
         fx.push(Fx::App(RdFx::Toast(format!("{what}: {}", tr(if on { "On" } else { "Off" })))));
         if self.failed.is_some() {
             // The next try has it.
-            let row = self.acts(cx).iter().position(|(a, _)| *a == Act::Scripts).unwrap_or(0);
+            let act = if pref == "web_block_ads" { Act::Ads } else { Act::Scripts };
+            let row = self.acts(cx).iter().position(|(a, _)| *a == act).unwrap_or(0);
             self.over = Over::Menu(row);
         } else {
             self.loading = true;
-            self.tell(&format!("{command} {}", on as u8));
+            // (The viewer's command is whether there are ads.)
+            self.tell(&format!("{command} {}", (on != (pref == "web_block_ads")) as u8));
         }
     }
 

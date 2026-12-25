@@ -18,9 +18,14 @@ target_include_directories(webp_read SYSTEM PUBLIC "${third}/libwebp/src" PRIVAT
 target_compile_options(webp_read PRIVATE -w)
 
 find_package(Threads REQUIRED)
-add_executable(lwv-page src/main.cpp src/net_rules.cpp src/paint.cpp src/pictures.cpp src/text.cpp)
+add_executable(lwv-page src/main.cpp src/blocker.cpp src/net_rules.cpp src/paint.cpp src/pictures.cpp src/text.cpp)
 target_include_directories(lwv-page SYSTEM PRIVATE "${third}/lightwebview/third_party/kit/third_party/stb")
 target_compile_definitions(lwv-page PRIVATE LEXBOR_STATIC)
 target_compile_options(lwv-page PRIVATE -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function)
 target_link_libraries(lwv-page PRIVATE lightwebview_render webp_read Threads::Threads ${CMAKE_DL_LIBS} m)
 target_link_options(lwv-page PRIVATE -Wl,--gc-sections)
+
+# A test tool: `ninja blocker-check`.
+add_executable(blocker-check EXCLUDE_FROM_ALL test/blocker.cpp src/blocker.cpp src/net_rules.cpp)
+target_compile_definitions(blocker-check PRIVATE LEXBOR_STATIC)
+target_link_libraries(blocker-check PRIVATE lightwebview_render Threads::Threads ${CMAKE_DL_LIBS} m)

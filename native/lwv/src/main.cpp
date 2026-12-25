@@ -34,6 +34,7 @@
 #include <sstream>
 #include <thread>
 
+#include "blocker.hpp"
 #include "lightwebview.hpp"
 #include "lightwebview_render.hpp"
 #include "net_rules.hpp"
@@ -96,7 +97,7 @@ std::string escaped(const std::string &s) {
 struct Setup {
     std::string fonts, app_fonts, cache;
     int width = 1920, height = 1080, css_width = 960;
-    bool images = true, scripts = true, local = false;
+    bool images = true, scripts = true, ads = false, local = false;
     long most_kb = 300 * 1024;
 };
 
@@ -124,9 +125,20 @@ class Helper {
         o.cache_bytes = 24 << 20;
         if (!set_.local) o.allow_address = public_address;
         images_ = set_.images;
+        blocking_ = !set_.ads;
+        blocker_.load(set_.fonts + "/blocklist");
         o.on_request = [this](const lwv::RequestInfo &r) {
             if (r.kind == lwv::RequestKind::Image && !images_) return false;
-            return r.kind == lwv::RequestKind::Document || !ad_host(host_of(r.url));
+            if (r.kind == lwv::RequestKind::Document || !blocking_) return true;
+            // (A frame's request names the frame itself.)
+            const bool no = blocker_.loaded() ? blocker_.blocks(r.kind, r.url, r.kind == lwv::RequestKind::Frame ? at_ : r.frame_url) : ad_host(host_of(r.url));
+            if (verbose_) std::fprintf(stderr, "%s %s %s %.500s\n", no ? "blocked" : "allowed", lwv::kind_name(r.kind), at_.c_str(), r.url.c_str());
+            return !no;
+        };
+        o.page_css = [this](const std::string &url) {
+            if (!blocking_) return std::string();
+            if (url == at_ || url == hides_for_) return hides_;
+            return blocker_.hiding(url, "");
         };
         o.on_navigation = [this](const std::string &url) {
             if (!(set_.local && host_of(url) == "127.0.0.1") && elsewhere(url)) {
@@ -181,6 +193,8 @@ class Helper {
     }
 
     void document(const std::string &url, long status, const std::string &type, std::string &body) {
+        at_ = hides_for_ = url;  // (redirected, perhaps)
+        hides_.clear();
         std::string kind = type.substr(0, type.find(';'));
         while (!kind.empty() && kind.back() == ' ') kind.pop_back();
         std::transform(kind.begin(), kind.end(), kind.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -199,6 +213,7 @@ class Helper {
         } else {
             to_utf8(type, body);
             if (is("text/plain") || kind.find("json") != std::string::npos) body = "<!doctype html><pre style='white-space:pre-wrap'>" + escaped(body) + "</pre>";
+            else if (blocking_) hides_ = blocker_.hiding(url, body);
         }
     }
 
@@ -536,11 +551,13 @@ class Helper {
                 page->scroll_to(0, part * page->display_list()->height);
                 repaint_ = true;
             });
-        } else if (what == "scripts" || what == "images") {
+        } else if (what == "scripts" || what == "images" || what == "ads") {
             int on = 1;
             in >> on;
             post([this, what, on] {
-                what == "scripts" ? browser_->set_scripts(on != 0) : (images_ = on != 0, browser_->set_load_images(on != 0));
+                if (what == "scripts") browser_->set_scripts(on != 0);
+                else if (what == "images") images_ = on != 0, browser_->set_load_images(on != 0);
+                else blocking_ = on == 0;
                 returning_ = true;  // to where it is scrolled now
                 browser_->reload();
             });
@@ -686,6 +703,9 @@ class Helper {
     std::atomic<uintptr_t> focus_id_{0};
     // Engine thread: where each page was left.
     std::string at_, title_;
+    Blocker blocker_;
+    bool blocking_ = true;
+    std::string hides_, hides_for_;  // the document's style sheet of hidden ads
     bool failed_ = false, fresh_ = false, find_section_ = false, verbose_ = false;
     Clock::time_point waited_{};       // when early() last looked
     milliseconds early_gap_{700};
@@ -729,9 +749,10 @@ int main(int argc, char **argv) {
         else if (a == "--css-width") s.css_width = std::clamp(std::atoi(value().c_str()), 320, 3840);
         else if (a == "--no-images") s.images = false;
         else if (a == "--no-scripts") s.scripts = false;
+        else if (a == "--ads") s.ads = true;
         else if (a == "--allow-local") s.local = true;  // tests: fixtures on this machine. The app never gives it.
         else {
-            std::fprintf(stderr, "usage: lwv-page --fonts DIR [--app-fonts DIR] [--cache DIR] [--size WxH] [--css-width N] [--no-images] [--no-scripts]\n");
+            std::fprintf(stderr, "usage: lwv-page --fonts DIR [--app-fonts DIR] [--cache DIR] [--size WxH] [--css-width N] [--no-images] [--no-scripts] [--ads]\n");
             return 2;
         }
     }

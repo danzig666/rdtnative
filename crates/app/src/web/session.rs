@@ -13,6 +13,7 @@ pub struct Setup {
     pub css_width: u32,
     pub images: bool,
     pub scripts: bool,
+    pub block_ads: bool,
     /// Where pages' files are kept between visits.
     pub cache: Option<PathBuf>,
 }
@@ -43,6 +44,9 @@ impl Session {
         }
         if !s.images {
             cmd.arg("--no-images");
+        }
+        if !s.block_ads {
+            cmd.arg("--ads");
         }
         if !s.scripts {
             cmd.arg("--no-scripts");

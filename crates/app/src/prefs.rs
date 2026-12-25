@@ -159,6 +159,13 @@ pub const OPTS: &[Opt] = &[
     },
     Opt { key: "web_images", label: "Pictures in web pages", help: "Off loads pages without their pictures: faster, with less data and memory.", values: ON_OFF, default: "on" },
     Opt {
+        key: "web_block_ads",
+        label: "Block ads in web pages",
+        help: "Leaves out ads and trackers, by the EasyList and EasyPrivacy lists. Turn it off if a site does not work.",
+        values: ON_OFF,
+        default: "on",
+    },
+    Opt {
         key: "web_scripts",
         label: "Scripts in web pages",
         help: "Many sites show nothing without their scripts. Off is lighter and faster where a page works without.",
@@ -320,7 +327,7 @@ pub fn pages() -> [Page; 6] {
             icon: K::List,
             keys: &["start_page", "default_sort", "default_time", "remember_sort", "comment_sort", "collapse_depth", "collapse_mod", "move_gifs", "live_refresh"],
         },
-        Page { title: "Web pages", icon: K::News, keys: &["web_links", "web_zoom", "web_images", "web_scripts"] },
+        Page { title: "Web pages", icon: K::News, keys: &["web_links", "web_zoom", "web_block_ads", "web_images", "web_scripts"] },
         Page { title: "Remote and navigation", icon: K::Gauge, keys: &["edge_scroll", "wheel_rows", "smooth_scroll", "left_sidebar", "back_exit", "color_keys", "key_hints"] },
         // Settings shows the idle screen's subreddit (typed, not an option) under "idle_after".
         Page { title: "Slideshow and idle screen", icon: K::Play, keys: &["slide_secs", "slide_video", "idle_after"] },

@@ -50,8 +50,9 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
 - **Web pages** (test): a link to a website opens in the app as the site made it, with its pictures and
   scripts, drawn through [Lightwebview](https://github.com/sostk/Lightwebview). Up and Down go to the
   next link or scroll, CH▲▼ by the page, OK opens the link, Yellow and Blue change the size, Green shows
-  the text only, Red loads it again, Right goes to the comments, and Left opens a menu (pictures and scripts on or
+  the text only, Red loads it again, Right goes to the comments, and Left opens a menu (ad blocker, pictures and scripts on or
   off, QR code, the TV's browser). BACK goes back through the pages, then to where you were on Reddit.
+  Ads and trackers are left out by [EasyList and EasyPrivacy](https://easylist.to/) (Settings › Web pages › "Block ads in web pages").
   No typing, video or sound in pages, and some sites refuse it. Settings › Web pages › "Web links open as: Text only" turns it off.
 - **Reader mode:** Green on a web page, or every link with that setting: an article opens as plain text, without the site's pictures, ads or
   scripts: Up and Down scroll, CH▲▼ by the page, Yellow and Blue make the text smaller or larger,

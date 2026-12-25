@@ -11,6 +11,7 @@ mod checks;
 mod crash;
 mod elf;
 mod release;
+mod blocklist;
 mod web;
 
 use anyhow::{bail, Context, Result};
