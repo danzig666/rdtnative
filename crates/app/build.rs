@@ -80,7 +80,7 @@ fn windows_sim(root: &std::path::Path) {
     std::fs::write(out.join("gl_shim.rs"), code).unwrap();
 
     // Stage runtime files next to the exe: OUT_DIR is target/<profile>/build/<pkg>-<hash>/out.
-    let exe_dir = out.ancestors().nth(3).unwrap().to_path_buf();
+    let exe_dir = profile_dir(&out);
     let copy = |from: PathBuf| {
         if let Some(name) = from.file_name() {
             let _ = std::fs::copy(&from, exe_dir.join(name));
@@ -93,9 +93,15 @@ fn windows_sim(root: &std::path::Path) {
 
 /// Simulator: the app loads its fonts (and reads appinfo.json) from its own directory, so the
 /// package files are copied next to the built exe (OUT_DIR is target/<profile>/build/<pkg>-<hash>/out).
+/// `target/<profile>`, where the exe goes: the parent of Cargo's `build` folder (how deep `OUT_DIR` is in it
+/// depends on Cargo's version).
+fn profile_dir(out: &std::path::Path) -> PathBuf {
+    out.ancestors().find(|p| p.file_name().is_some_and(|n| n == "build")).and_then(|p| p.parent()).unwrap_or(out).to_path_buf()
+}
+
 fn stage_pkg() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let exe_dir = out.ancestors().nth(3).unwrap().to_path_buf();
+    let exe_dir = profile_dir(&out);
     let pkg = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("pkg");
     println!("cargo:rerun-if-changed={}", pkg.display());
     for e in std::fs::read_dir(&pkg).unwrap().flatten() {

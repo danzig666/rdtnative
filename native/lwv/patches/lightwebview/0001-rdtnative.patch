@@ -1,0 +1,208 @@
+diff --git a/include/lightwebview.hpp b/include/lightwebview.hpp
+index a2a697c..f72244a 100644
+--- a/include/lightwebview.hpp
++++ b/include/lightwebview.hpp
+@@ -110,6 +110,14 @@ struct Options {
+     // Looks host names up in place of the system (any thread; shared by every browser of the process):
+     // comma-separated addresses, "" for the system's own lookup, "!" when the name does not exist.
+     std::function<std::string(const std::string &host)> resolve_host;
++    // Asked before every connection, with the address about to be connected to (a struct sockaddr; any thread;
++    // shared by every browser of the process): false refuses it. It sees what names, literal addresses, redirects
++    // and WebSockets come to, so a page cannot reach the home network by any of them.
++    std::function<bool(const void *address)> allow_address;
++    // The largest answer kept (decoded; 0: any size): a transfer that goes past it fails.
++    size_t max_response_bytes = 0;
++    // Off: no script runs, in any frame.
++    bool scripts = true;
+     // Called after on_request allowed it; true: `out` is the answer and the request is not made.
+     std::function<bool(const RequestInfo &, ServedResponse &out)> on_intercept;
+     std::function<void(const std::string &level, const std::string &text)> on_console;
+@@ -142,6 +150,9 @@ struct Options {
+     // A navigation of the main document the page asked for (links, forms, location, history): false
+     // cancels it (an app opening it elsewhere, say). Not asked for open() and back() from the host.
+     std::function<bool(const std::string &url)> on_navigation;
++    // The main document's answer came: its address, status and Content-Type. `body` is what is about to be read as
++    // HTML in UTF-8, for the app to change (another encoding, or a file that is not HTML).
++    std::function<void(const std::string &url, long status, const std::string &content_type, std::string &body)> on_document;
+     // The page called lwvHost.postMessage(text) (main document; text is a string, JSON if the page
+     // wants structure). The host answers with Browser::post_message.
+     std::function<void(const std::string &text)> on_host_message;
+@@ -213,6 +224,11 @@ class Browser {
+     // The main document again, as location.reload() does: its URL fetched again, or the markup the app
+     // gave (open_html) parsed again; no history entry.
+     void reload();
++    // Any thread: the main document being fetched is given up (on_load_finished hears of it).
++    void cancel_load();
++    // Engine thread: Options::scripts and Options::load_images for the documents loaded from now on.
++    void set_scripts(bool on);
++    void set_load_images(bool on);
+     // A "message" event with data = text on the main document's lwvHost object.
+     void post_message(const std::string &text);
+ 
+diff --git a/patches/litehtml/9999-z-index-highest.patch b/patches/litehtml/9999-z-index-highest.patch
+new file mode 100644
+index 0000000..97ad0ba
+--- /dev/null
++++ b/patches/litehtml/9999-z-index-highest.patch
+@@ -0,0 +1,22 @@
++z-index: what is beyond an int as a float (dialogs with the highest z-index) stays on top
++
++--- a/include/litehtml/css_properties.h
+++++ b/include/litehtml/css_properties.h
++@@ -1,6 +1,7 @@
++ #ifndef LITEHTML_CSS_PROPERTIES_H
++ #define LITEHTML_CSS_PROPERTIES_H
++ 
+++#include <algorithm>
++ #include "pointers.h"
++ #include "string_id.h"
++ #include "background.h"
++@@ -572,7 +573,8 @@
++ 
++     inline int css_properties::get_z_index() const
++     {
++-        return static_cast<int>(m_z_index.val());
+++        // Dialogs use the highest int, or nearly; as a float that is one more than an int holds.
+++        return static_cast<int>(std::clamp(m_z_index.val(), -2147483520.f, 2147483520.f));
++     }
++ 
++     inline void css_properties::set_z_index(int mZIndex)
+diff --git a/src/browser.cpp b/src/browser.cpp
+index 658202b..23ea169 100644
+--- a/src/browser.cpp
++++ b/src/browser.cpp
+@@ -1837,6 +1837,7 @@ Browser::Impl::Impl(Options o) : opt(std::move(o)) {
+     wdef.exotic = &named;
+     JS_NewClass(rt, window_class, &wdef);
+     if (opt.resolve_host) Http::set_resolver(opt.resolve_host);
++    Http::set_limits(opt.allow_address, opt.max_response_bytes);
+     if (!opt.block_regex.empty()) {
+         block = std::make_unique<std::regex>(opt.block_regex, std::regex::ECMAScript | std::regex::icase);
+     }
+@@ -2257,6 +2258,10 @@ void Browser::Impl::reload(Frame *f) {
+     navigate(f, f->url, nullptr, f == main ? main_html : nullptr);
+ }
+ 
++void Browser::cancel_load() { impl_->give_up = true; }
++void Browser::set_scripts(bool on) { impl_->opt.scripts = on; }
++void Browser::set_load_images(bool on) { impl_->opt.load_images = on; }
++
+ void Browser::reload() {
+     Impl *b = impl_.get();
+     if (b->main != nullptr) b->reload(b->main);
+@@ -2273,6 +2278,7 @@ HttpRequest Browser::Impl::document_request(Frame *f, const std::string &url, co
+         req.body = form->body;
+         req.headers.emplace_back("Content-Type", form->type);
+     }
++    if (f == main && interactive) give_up = false, req.cancel = &give_up;
+     if (f->parent != nullptr && !f->parent->referrer().empty()) req.headers.emplace_back("Referer", f->parent->referrer());
+     req.headers.emplace_back("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+     return req;
+@@ -2282,7 +2288,7 @@ void Browser::Impl::load_frame(Frame *f, const std::string &url, const std::stri
+                                const std::vector<std::pair<std::string, std::string>> &headers, const FormPost *form, HttpResponse *given) {
+     std::string html;
+     f->url = url;
+-    f->no_scripts = f->parent != nullptr && f->parent->no_scripts;
++    f->no_scripts = !opt.scripts || (f->parent != nullptr && f->parent->no_scripts);
+     f->sandbox_origin = f->parent != nullptr && f->parent->sandbox_origin;
+     if (f->element != nullptr && has_attr(f->element, "sandbox")) {
+         std::string allowed = " " + attr(f->element, "sandbox") + " ";
+@@ -2308,6 +2314,7 @@ void Browser::Impl::load_frame(Frame *f, const std::string &url, const std::stri
+         if (r.status != 0) {
+             f->url = r.url;
+             html = std::move(r.body);
++            if (top && opt.on_document) opt.on_document(r.url, r.status, r.header("content-type"), html);
+             if (f == main && result != nullptr) result->ok = true;
+             if (top && f->url != url) url_changed(f);  // redirected
+         } else if (top && opt.on_load_finished) {
+diff --git a/src/impl.hpp b/src/impl.hpp
+index 0209ff9..24a8ad0 100644
+--- a/src/impl.hpp
++++ b/src/impl.hpp
+@@ -231,6 +231,7 @@ inline bool shows_poster(const MediaState &s) {
+ }
+ 
+ struct Browser::Impl {
++    std::atomic<bool> give_up{false};  // Browser::cancel_load
+     explicit Impl(Options o);
+     ~Impl();
+ 
+diff --git a/src/net.cpp b/src/net.cpp
+index 8838f73..06baf4d 100644
+--- a/src/net.cpp
++++ b/src/net.cpp
+@@ -7,6 +7,8 @@
+ #include <dlfcn.h>
+ #include <link.h>
+ #include <pthread.h>
++#include <sys/socket.h>
++#include <atomic>
+ 
+ #include <algorithm>
+ #include <cctype>
+@@ -183,11 +185,24 @@ struct HeaderSink {
+     long status = 0;
+ };
+ 
++std::function<bool(const void *)> &address_filter() {
++    static std::function<bool(const void *)> f;
++    return f;
++}
++std::atomic<size_t> most_bytes{0};
++
++// CURLOPT_OPENSOCKETFUNCTION: libcurl has the address, whatever it came from, and wants a socket for it.
++curl_socket_t on_socket(void *, curlsocktype, struct curl_sockaddr *a) {
++    if (!address_filter()(&a->addr)) return CURL_SOCKET_BAD;
++    return socket(a->family, a->socktype, a->protocol);
++}
++
+ size_t on_body(char *p, size_t size, size_t n, void *ud) {
+     constexpr size_t kMost = 8u << 20;
+     auto *sink = static_cast<HeaderSink *>(ud);
+     HttpResponse &r = *sink->response;
+     if (r.told && sink->request->on_data) sink->request->on_data(p, size * n);
++    if (const size_t most = most_bytes.load(); most != 0 && !r.told && r.body.size() + size * n > most) return 0;
+     if (r.told && r.whole && r.body.size() + size * n > kMost) r.whole = false, std::string().swap(r.body);
+     if (r.whole) r.body.append(p, size * n);
+     return size * n;
+@@ -555,6 +570,7 @@ HttpResponse transfer(const HttpRequest &request, CookieJar *jar, const std::str
+     HeaderSink sink{&r, jar, request.url, &request};
+     api.easy_setopt(c, CURLOPT_URL, request.url.c_str());
+     api.easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
++    if (address_filter()) api.easy_setopt(c, CURLOPT_OPENSOCKETFUNCTION, on_socket);
+     api.easy_setopt(c, CURLOPT_MAXCONNECTS, 1L);
+     api.easy_setopt(c, CURLOPT_ACCEPT_ENCODING, "");
+     api.easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
+@@ -661,6 +677,7 @@ bool Connection::open(const std::string &url, const std::atomic<bool> *cancel) {
+     handle_ = c;
+     api.easy_setopt(c, CURLOPT_URL, url.c_str());
+     api.easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
++    if (address_filter()) api.easy_setopt(c, CURLOPT_OPENSOCKETFUNCTION, on_socket);
+     api.easy_setopt(c, CURLOPT_CONNECT_ONLY, 1L);
+     api.easy_setopt(c, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));  // no HTTP/2 agreed in TLS
+     api.easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
+@@ -699,6 +716,11 @@ void Http::set_resolver(std::function<std::string(const std::string &)> fn) {
+     resolver() = std::move(fn);
+ }
+ 
++void Http::set_limits(std::function<bool(const void *)> allow_address, size_t max_response_bytes) {
++    if (allow_address) address_filter() = std::move(allow_address);
++    most_bytes = max_response_bytes;
++}
++
+ // Redirects are followed here, one request per hop rather than by libcurl, so each hop gets the jar's
+ // cookies for its own URL and a cookie set by a redirect is sent on (a login that sets its session
+ // cookie on a 302 needs it). A 303, or a 301/302 after a POST, continues with GET, as browsers do.
+diff --git a/src/net.hpp b/src/net.hpp
+index 7401a09..c275a67 100644
+--- a/src/net.hpp
++++ b/src/net.hpp
+@@ -81,6 +81,8 @@ class Http {
+     // Looks host names up in place of the system (any thread; before the first request): comma-separated
+     // addresses, "" for the system's own lookup, "!" when the name does not exist.
+     static void set_resolver(std::function<std::string(const std::string &host)> resolver);
++    // Options::allow_address and Options::max_response_bytes.
++    static void set_limits(std::function<bool(const void *address)> allow_address, size_t max_response_bytes);
+     // Blocking request; cookies from jar are sent and stored when jar is not null, answers are taken from cache
+     // and kept there when it is not null.
+     static HttpResponse perform(const HttpRequest &request, CookieJar *jar, const std::string &user_agent, HttpCache *cache = nullptr);

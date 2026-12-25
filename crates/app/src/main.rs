@@ -37,6 +37,7 @@ mod tallpic;
 mod ui;
 mod update;
 mod voice;
+mod web;
 #[cfg_attr(any(windows, feature = "sim"), path = "sim/wl.rs")]
 mod wl;
 
@@ -236,6 +237,9 @@ fn main() {
         voice::start();
         let mut d = Dispatcher::<RdHost>::with_transition(Box::new(PageDip::new()));
         d.request(MachineId::Nav, NavOp::Root(RdArg::Home));
+        // A web address to open once the start page is there (tests of the web page screen, without an account).
+        #[cfg(any(windows, feature = "sim"))]
+        let mut sim_open = std::env::var("RDTNATIVE_SIM_OPEN").ok();
         let (mut mouse_down, mut last_wheel) = (false, 0u32);
         let mut input_echo = 0u8;
         let mut perf = Perf::default();
@@ -431,6 +435,12 @@ fn main() {
                 rig.store.signin_lost = false;
                 rig.store.toast("Your Reddit sign-in expired. Sign in again.", now);
                 rig.store.nav_request = Some(RdArg::SignIn);
+            }
+            #[cfg(any(windows, feature = "sim"))]
+            if now > 2500 {
+                if let Some(url) = sim_open.take() {
+                    rig.store.nav_request = Some(RdArg::Link { url, post: None });
+                }
             }
             if let Some(arg) = rig.store.nav_request.take() {
                 // A page asked for over the idle screen (a voice search, a share link) takes its

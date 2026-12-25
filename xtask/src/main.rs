@@ -11,6 +11,7 @@ mod checks;
 mod crash;
 mod elf;
 mod release;
+mod web;
 
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -263,7 +264,8 @@ fn build() -> Result<()> {
     let dbg = std::fs::metadata(debug_binary())?.len();
     println!("built {} ({} KiB; {} KiB with debug info in rdtnative.debug)", binary().display(), size / 1024, dbg / 1024);
     checks::needed(&binary(), true)?;
-    build_textshape()
+    build_textshape()?;
+    web::build(&python())
 }
 
 /// The text shaper (`native/textshape`), shipped beside the binary as `libass-plx.so.0`: linked
@@ -310,6 +312,9 @@ fn ipk() -> Result<PathBuf> {
     }
     files.push((main_exe.clone(), std::fs::read(binary())?, 0o755));
     files.push(("libass-plx.so.0".into(), std::fs::read(textshape_lib())?, 0o644));
+    let web = web::files()?;
+    let has_web = !web.is_empty();
+    files.extend(web);
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
     let packageinfo = serde_json::to_vec_pretty(&serde_json::json!({
@@ -326,6 +331,9 @@ fn ipk() -> Result<PathBuf> {
     let mut entries: Vec<(String, Option<(Vec<u8>, u32)>)> = Vec::new();
     for d in ["usr", "usr/palm", "usr/palm/applications", "usr/palm/packages", &app_prefix, &pkg_prefix] {
         entries.push((d.to_string(), None));
+    }
+    if has_web {
+        entries.push((format!("{app_prefix}/web"), None));
     }
     for (name, data, mode) in &files {
         entries.push((format!("{app_prefix}/{name}"), Some((data.clone(), *mode))));

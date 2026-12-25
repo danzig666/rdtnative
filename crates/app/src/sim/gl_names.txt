@@ -27,7 +27,9 @@ glDeleteProgram
 glDeleteShader
 glDeleteTextures
 glDisable
+glDisableVertexAttribArray
 glDrawArrays
+glDrawElements
 glEnable
 glEnableVertexAttribArray
 glFinish

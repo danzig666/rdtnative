@@ -14,3 +14,4 @@ pub mod subinfo;
 pub mod slideshow;
 pub mod subs;
 pub mod viewer;
+pub mod web;

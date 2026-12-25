@@ -10,3 +10,5 @@ reddit.json
 /third_party/win/
 # local Claude Code settings
 /.claude/
+# The page viewer's sources (native/lwv/fetch.sh)
+/native/lwv/third_party/

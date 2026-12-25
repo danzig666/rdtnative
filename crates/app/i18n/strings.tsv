@@ -800,3 +800,52 @@ Recently opened	Nemrég megnyitott	Zuletzt geöffnet	Abiertas recientemente	Ouve
 Posts you open show up here, the last one first.	Itt jelennek meg a megnyitott bejegyzéseid, elöl a legutóbbi.	Hier erscheinen die Beiträge, die du öffnest, der letzte zuerst.	Aquí aparecen las publicaciones que abres, la última primero.	Les publications que vous ouvrez apparaissent ici, la dernière en premier.	Здесь появляются открытые вами посты, последний сверху.
 ↑↓ scroll	↑↓ görgetés	↑↓ scrollen	↑↓ desplazar	↑↓ défiler	↑↓ прокрутка
 CH▲▼ page	CH▲▼ lapozás	CH▲▼ Seite	CH▲▼ página	CH▲▼ page	CH▲▼ страница
+Web pages	Weboldalak	Webseiten	Páginas web	Pages web	Веб-страницы
+Web links open as	Webes linkek megnyitása	Weblinks öffnen als	Abrir enlaces web como	Ouvrir les liens web en	Открывать веб-ссылки как
+Web page	Weboldal	Webseite	Página web	Page web	Веб-страница
+Text only	Csak szöveg	Nur Text	Solo texto	Texte seul	Только текст
+Web page shows a link's page as the site made it, with its pictures. Text only is reader mode: the article without the rest, and it needs the least memory.	A Weboldal úgy mutatja a link oldalát, ahogy a webhely készítette, a képeivel együtt. A Csak szöveg az olvasó mód: a cikk a többi nélkül, és ehhez kell a legkevesebb memória.	Webseite zeigt die verlinkte Seite so, wie sie gestaltet wurde, mit Bildern. Nur Text ist der Lesemodus: der Artikel ohne den Rest, mit dem geringsten Speicherbedarf.	Página web muestra la página del enlace tal como la hizo el sitio, con sus imágenes. Solo texto es el modo lectura: el artículo sin lo demás, y es lo que menos memoria necesita.	Page web montre la page du lien telle que le site l'a faite, avec ses images. Texte seul est le mode lecture : l'article sans le reste, avec le moins de mémoire.	Веб-страница показывает страницу такой, какой её сделал сайт, с картинками. Только текст — режим чтения: статья без остального, и памяти нужно меньше всего.
+Web page size	Weboldalak mérete	Größe der Webseiten	Tamaño de las páginas web	Taille des pages web	Размер веб-страниц
+How large web pages are drawn. Yellow and Blue change it on a page.	Mekkorák legyenek a weboldalak. Egy oldalon a sárga és a kék gomb is állítja.	Wie groß Webseiten dargestellt werden. Gelb und Blau ändern es auf einer Seite.	Con qué tamaño se dibujan las páginas web. Amarillo y Azul lo cambian en una página.	Taille d'affichage des pages web. Jaune et Bleu la changent sur une page.	Насколько крупно показывать веб-страницы. На странице это меняют жёлтая и синяя кнопки.
+Pictures in web pages	Képek a weboldalakon	Bilder in Webseiten	Imágenes en las páginas web	Images dans les pages web	Картинки на веб-страницах
+Off loads pages without their pictures: faster, with less data and memory.	Kikapcsolva az oldalak képek nélkül töltődnek be: gyorsabban, kevesebb adattal és memóriával.	Aus lädt Seiten ohne ihre Bilder: schneller, mit weniger Daten und Speicher.	Desactivado carga las páginas sin sus imágenes: más rápido, con menos datos y memoria.	Désactivé, les pages se chargent sans leurs images : plus vite, avec moins de données et de mémoire.	Если выключить, страницы загружаются без картинок: быстрее, меньше данных и памяти.
+Scripts in web pages	Szkriptek a weboldalakon	Skripte in Webseiten	Scripts en las páginas web	Scripts dans les pages web	Скрипты на веб-страницах
+Many sites show nothing without their scripts. Off is lighter and faster where a page works without.	Sok webhely a szkriptjei nélkül semmit sem mutat. Kikapcsolva könnyebb és gyorsabb ott, ahol az oldal nélkülük is működik.	Viele Seiten zeigen ohne ihre Skripte nichts an. Aus ist leichter und schneller, wo eine Seite ohne sie funktioniert.	Muchos sitios no muestran nada sin sus scripts. Desactivado es más ligero y rápido si la página funciona sin ellos.	Beaucoup de sites n'affichent rien sans leurs scripts. Désactivé est plus léger et plus rapide quand la page marche sans.	Многие сайты без скриптов ничего не показывают. Без них легче и быстрее там, где страница работает и так.
+Smallest	Legkisebb	Am kleinsten	El más pequeño	Le plus petit	Самый мелкий
+Small	Kicsi	Klein	Pequeño	Petit	Мелкий
+Medium	Közepes	Mittel	Mediano	Moyen	Средний
+Large	Nagy	Groß	Grande	Grand	Крупный
+Larger	Nagyobb	Größer	Más grande	Plus grand	Крупнее
+Largest	Legnagyobb	Am größten	El más grande	Le plus grand	Самый крупный
+The page viewer did not start.	Az oldalmegjelenítő nem indult el.	Die Seitenanzeige ist nicht gestartet.	El visor de páginas no se inició.	L'afficheur de pages n'a pas démarré.	Просмотрщик страниц не запустился.
+Try again	Újra	Erneut versuchen	Reintentar	Réessayer	Повторить
+Reload	Újratöltés	Neu laden	Recargar	Recharger	Обновить
+Text only (reader mode)	Csak szöveg (olvasó mód)	Nur Text (Lesemodus)	Solo texto (modo lectura)	Texte seul (mode lecture)	Только текст (режим чтения)
+Open in the TV's browser	Megnyitás a TV böngészőjében	Im Browser des TVs öffnen	Abrir en el navegador del televisor	Ouvrir dans le navigateur du téléviseur	Открыть в браузере телевизора
+QR code for a phone	QR-kód telefonhoz	QR-Code fürs Handy	Código QR para el móvil	QR code pour un téléphone	QR-код для телефона
+Comments of the post	A poszt hozzászólásai	Kommentare des Beitrags	Comentarios de la publicación	Commentaires de la publication	Комментарии к посту
+Smaller text	Kisebb szöveg	Kleinerer Text	Texto más pequeño	Texte plus petit	Мельче текст
+Larger text	Nagyobb szöveg	Größerer Text	Texto más grande	Texte plus grand	Крупнее текст
+Scripts	Szkriptek	Skripte	Scripts	Scripts	Скрипты
+Back to Reddit	Vissza a Redditre	Zurück zu Reddit	Volver a Reddit	Retour à Reddit	Назад к Reddit
+Loading the page again…	Az oldal újratöltése…	Seite wird neu geladen…	Cargando la página de nuevo…	Rechargement de la page…	Страница загружается снова…
+Loading the page…	Az oldal betöltése…	Seite wird geladen…	Cargando la página…	Chargement de la page…	Страница загружается…
+Text size	Szövegméret	Textgröße	Tamaño del texto	Taille du texte	Размер текста
+This page stopped working.	Ez az oldal leállt.	Diese Seite funktioniert nicht mehr.	Esta página dejó de funcionar.	Cette page a cessé de fonctionner.	Эта страница перестала работать.
+The site answered with an error:	A webhely hibát küldött:	Die Website meldete einen Fehler:	El sitio respondió con un error:	Le site a répondu par une erreur :	Сайт ответил ошибкой:
+The menu (Left) has other ways to open it.	A menüben (Balra) más módokon is megnyitható.	Im Menü (Links) gibt es andere Wege, sie zu öffnen.	El menú (Izquierda) tiene otras formas de abrirlo.	Le menu (Gauche) propose d'autres façons de l'ouvrir.	В меню (Влево) есть другие способы открыть её.
+This kind of file cannot be shown here:	Ez a fájltípus itt nem jeleníthető meg:	Diese Art von Datei kann hier nicht gezeigt werden:	Este tipo de archivo no se puede mostrar aquí:	Ce type de fichier ne peut pas être affiché ici :	Файлы такого типа здесь не показать:
+This link opens another app, which the TV does not have.	Ez a link egy másik alkalmazást nyitna meg, ami a TV-n nincs.	Dieser Link öffnet eine andere App, die der TV nicht hat.	Este enlace abre otra aplicación que el televisor no tiene.	Ce lien ouvre une autre application que le téléviseur n'a pas.	Эта ссылка открывает другое приложение, которого нет на телевизоре.
+Typing into pages is not possible here. The menu (Left) opens the TV's browser.	Itt nem lehet az oldalakra írni. A menü (Balra) megnyitja a TV böngészőjét.	Texteingabe in Seiten ist hier nicht möglich. Das Menü (Links) öffnet den Browser des TVs.	Aquí no se puede escribir en las páginas. El menú (Izquierda) abre el navegador del televisor.	La saisie dans les pages n'est pas possible ici. Le menu (Gauche) ouvre le navigateur du téléviseur.	Вводить текст на страницах здесь нельзя. Меню (Влево) открывает браузер телевизора.
+This page needs more memory than the TV has to spare.	Ennek az oldalnak több memória kell, mint amennyi a TV-n szabad.	Diese Seite braucht mehr Speicher, als der TV übrig hat.	Esta página necesita más memoria de la que le queda al televisor.	Cette page demande plus de mémoire que le téléviseur n'en a de libre.	Этой странице нужно больше памяти, чем есть у телевизора.
+The site's address was not found.	A webhely címe nem található.	Die Adresse der Website wurde nicht gefunden.	No se encontró la dirección del sitio.	L'adresse du site est introuvable.	Адрес сайта не найден.
+The site's certificate is not one the TV trusts.	A webhely tanúsítványában a TV nem bízik.	Dem Zertifikat der Website vertraut der TV nicht.	El televisor no confía en el certificado del sitio.	Le téléviseur ne fait pas confiance au certificat du site.	Телевизор не доверяет сертификату сайта.
+The site took too long to answer.	A webhely túl sokáig nem válaszolt.	Die Website hat zu lange nicht geantwortet.	El sitio tardó demasiado en responder.	Le site a mis trop de temps à répondre.	Сайт слишком долго не отвечал.
+The site cannot be reached.	A webhely nem érhető el.	Die Website ist nicht erreichbar.	No se puede acceder al sitio.	Le site est inaccessible.	Сайт недоступен.
+The page did not load:	Az oldal nem töltődött be:	Die Seite wurde nicht geladen:	La página no se cargó:	La page ne s'est pas chargée :	Страница не загрузилась:
+Scan to open it on your phone	Olvasd be, és a telefonodon nyílik meg	Scannen, um sie auf dem Handy zu öffnen	Escanéalo para abrirlo en el móvil	Scannez pour l'ouvrir sur votre téléphone	Отсканируйте, чтобы открыть на телефоне
+OK opens it in the TV's browser	Az OK a TV böngészőjében nyitja meg	OK öffnet sie im Browser des TVs	OK lo abre en el navegador del televisor	OK l'ouvre dans le navigateur du téléviseur	OK открывает в браузере телевизора
+← menu	← menü	← Menü	← menú	← menu	← меню
+↑↓ choose	↑↓ választás	↑↓ wählen	↑↓ elegir	↑↓ choisir	↑↓ выбор
+↑↓ links, scroll	↑↓ linkek, görgetés	↑↓ Links, Scrollen	↑↓ enlaces, desplazar	↑↓ liens, défilement	↑↓ ссылки, прокрутка
+→ comments	→ hozzászólások	→ Kommentare	→ comentarios	→ commentaires	→ комментарии

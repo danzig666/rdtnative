@@ -142,6 +142,29 @@ pub const OPTS: &[Opt] = &[
         values: &[("low", "Low"), ("medium", "Medium"), ("high", "High"), ("max", "Original")],
         default: "high",
     },
+    // Web pages
+    Opt {
+        key: "web_links",
+        label: "Web links open as",
+        help: "Web page shows a link's page as the site made it, with its pictures. Text only is reader mode: the article without the rest, and it needs the least memory.",
+        values: &[("page", "Web page"), ("reader", "Text only")],
+        default: "page",
+    },
+    Opt {
+        key: "web_zoom",
+        label: "Web page size",
+        help: "How large web pages are drawn. Yellow and Blue change it on a page.",
+        values: &[("1600", "Smallest"), ("1280", "Small"), ("1120", "Medium"), ("960", "Large"), ("800", "Larger"), ("640", "Largest")],
+        default: "960",
+    },
+    Opt { key: "web_images", label: "Pictures in web pages", help: "Off loads pages without their pictures: faster, with less data and memory.", values: ON_OFF, default: "on" },
+    Opt {
+        key: "web_scripts",
+        label: "Scripts in web pages",
+        help: "Many sites show nothing without their scripts. Off is lighter and faster where a page works without.",
+        values: ON_OFF,
+        default: "on",
+    },
     // Content
     Opt {
         key: "nsfw",
@@ -279,7 +302,7 @@ pub struct Page {
     pub keys: &'static [&'static str],
 }
 
-pub fn pages() -> [Page; 5] {
+pub fn pages() -> [Page; 6] {
     use crate::ui::icon::Kind as K;
     [
         Page {
@@ -297,6 +320,7 @@ pub fn pages() -> [Page; 5] {
             icon: K::List,
             keys: &["start_page", "default_sort", "default_time", "remember_sort", "comment_sort", "collapse_depth", "collapse_mod", "move_gifs", "live_refresh"],
         },
+        Page { title: "Web pages", icon: K::News, keys: &["web_links", "web_zoom", "web_images", "web_scripts"] },
         Page { title: "Remote and navigation", icon: K::Gauge, keys: &["edge_scroll", "wheel_rows", "smooth_scroll", "left_sidebar", "back_exit", "color_keys", "key_hints"] },
         // Settings shows the idle screen's subreddit (typed, not an option) under "idle_after".
         Page { title: "Slideshow and idle screen", icon: K::Play, keys: &["slide_secs", "slide_video", "idle_after"] },

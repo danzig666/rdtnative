@@ -106,6 +106,8 @@ pub enum RdArg {
     /// A link opened on the TV: an article in reader mode, else a QR code to open it on a phone.
     /// `post`: the post it came from (Right in reader mode goes to its comments).
     Link { url: String, post: Option<String> },
+    /// A link's text in reader mode, also where links open as web pages.
+    Reader { url: String, post: Option<String> },
     Settings,
     SettingsPage(usize),
     /// Filters, favourites: lists the user edits.
@@ -152,6 +154,7 @@ impl ScreenArg for RdArg {
             RdArg::Viewer { .. } => 6,
             RdArg::Pictures { .. } => 47,
             RdArg::Link { .. } => 7,
+            RdArg::Reader { .. } => 48,
             RdArg::Settings => 8,
             RdArg::SettingsPage(_) => 9,
             RdArg::Lists => 10,
@@ -361,8 +364,11 @@ impl Mounter<RdHost> for Mount {
             RdArg::Post { id, comment } => Box::new(post::PostScreen::new(entry, id.clone(), comment.clone())),
             RdArg::Viewer { id, index } => Box::new(viewer::ViewerScreen::new(entry, id.clone(), *index)),
             RdArg::Pictures { post, title, items } => Box::new(viewer::ViewerScreen::pictures(entry, post.clone(), title.clone(), items.clone())),
-            RdArg::Link { url, post } if rd_core::article::readable(url) => Box::new(reader::ReaderScreen::new(entry, url.clone(), post.clone())),
-            RdArg::Link { url, .. } => Box::new(viewer::LinkScreen::new(entry, url.clone())),
+            RdArg::Link { url, post } if crate::web::openable(url) && cx.views.store.prefs.get("web_links") == "page" && crate::web::available() => {
+                Box::new(web::WebScreen::new(entry, url.clone(), post.clone().filter(|p| !p.is_empty())))
+            }
+            RdArg::Link { url, post } | RdArg::Reader { url, post } if rd_core::article::readable(url) => Box::new(reader::ReaderScreen::new(entry, url.clone(), post.clone())),
+            RdArg::Link { url, .. } | RdArg::Reader { url, .. } => Box::new(viewer::LinkScreen::new(entry, url.clone())),
             RdArg::Settings => Box::new(settings::SettingsScreen::root(entry)),
             RdArg::SettingsPage(i) => Box::new(settings::SettingsScreen::page(entry, *i)),
             RdArg::Lists => Box::new(settings::ListsScreen::new(entry)),

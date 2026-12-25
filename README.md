@@ -47,7 +47,13 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   Down or CH▲▼ scroll, OK makes them wider, then shows them whole), v.redd.it videos, GIFs, Imgur, RedGIFs, YouTube
   (opens in ytnative or LG's YouTube app), crossposts, and Reddit markdown (headings, quotes,
   lists, code, tables, spoilers, links).
-- **Reader mode:** a link to an article opens as plain text, without the site's pictures, ads or
+- **Web pages** (test): a link to a website opens in the app as the site made it, with its pictures and
+  scripts, drawn through [Lightwebview](https://github.com/sostk/Lightwebview). Up and Down go to the
+  next link or scroll, CH▲▼ by the page, OK opens the link, Yellow and Blue change the size, Green shows
+  the text only, Red loads it again, Right goes to the comments, and Left opens a menu (pictures and scripts on or
+  off, QR code, the TV's browser). BACK goes back through the pages, then to where you were on Reddit.
+  No typing, video or sound in pages, and some sites refuse it. Settings › Web pages › "Web links open as: Text only" turns it off.
+- **Reader mode:** Green on a web page, or every link with that setting: an article opens as plain text, without the site's pictures, ads or
   scripts: Up and Down scroll, CH▲▼ by the page, Yellow and Blue make the text smaller or larger,
   Green picks one of ten reading fonts (each tried on the page as you go), Left lists the links in
   it to read next, Right goes to the post's comments, Red loads the page again, and it reopens
@@ -56,7 +62,7 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
 - **Comments:** threaded with coloured depth rails; "load more" and "continue this thread" in
   place; pictures, moving GIFs and emotes right in the comments; Left goes to the parent, Right
   to the next thread, CH▲ / CH▼ between top-level comments. OK on a comment shows its pictures full screen or follows its link (Reddit
-  posts, comments, subreddits and users in the app, web pages in reader mode or the TV's
+  posts, comments, subreddits and users in the app, web pages in the app or the TV's
   browser), lists them when there are several, and collapses a comment without any. Links to a comment open on that comment. Comments new since your last visit are
   marked (hold OK on a comment for the next one), and **Live mode** keeps match and game threads updating.
 - **Lean back:** a **slideshow** or a **video channel** of any feed (the Play button): pictures
@@ -91,7 +97,7 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
 | Red / Green | Downvote / upvote |
 | Yellow | Save; right after Hide, undo it |
 | Blue | Open the comments |
-| CH▲ / CH▼ | In comments: the previous / next top-level comment; in a tall picture or an article: a page |
+| CH▲ / CH▼ | In comments: the previous / next top-level comment; in a tall picture, an article or a web page: a page |
 | Pointer | Hover and click; push against the top or bottom edge to scroll |
 
 A line at the bottom of the screen shows what the colour buttons do on each page.
@@ -155,6 +161,7 @@ Requirements: Rust stable, `rustup target add armv7-unknown-linux-gnueabi`, and
 ```bash
 cargo test                       # rd-core, rd-phone, xtask
 cargo xtask build                # cross-build for the TV (+ DT_NEEDED check)
+sh native/lwv/fetch.sh           # once, for web pages (also: python -m pip install cmake ninja)
 cargo xtask ipk                  # target/ipk/io.github.danzig666.rdtnative_<ver>_arm.ipk
 cargo xtask install              # install on a rooted TV over SSH (see docs/debugging.md)
 ```
@@ -179,6 +186,7 @@ On a headless Linux machine, run it under `Xvfb :99` with `DISPLAY=:99`.
 - `crates/rd-core`: the Reddit API (OAuth, session, rate limits, posts, comment trees). Pure Rust.
 - `crates/rd-phone`: the one-time "enter on phone" LAN form and QR code.
 - `crates/app`: the TV app (plx UI core, SDL2, GLES2).
+- `native/lwv`: the page viewer, a process of its own (see [its README](native/lwv/README.md)).
 - `vendor/plx`, `xtask`, `ci`, `tools`: from ytnative.
 
 ## Credits and license
@@ -187,6 +195,9 @@ On a headless Linux machine, run it under `Xvfb :99` with `DISPLAY=:99`.
 - [plx-native](https://github.com/GLinnik21/plx-native) by Gleb Linnik and contributors: the
   vendored UI core (GPL-3.0).
 - [ReSync](https://github.com/danzig666/ReSync): the feature reference (no code is copied).
+- [Lightwebview](https://github.com/sostk/Lightwebview): the engine of the web pages, with lexbor, litehtml,
+  QuickJS-ng and others; [libwebp](https://chromium.googlesource.com/webm/libwebp). Their licences and
+  the Liberation fonts' (OFL) are in the app's `web` folder.
 - Fonts: Inter (OFL) and the other bundled fonts with their licences in `crates/app/pkg`.
 
 rdtnative is licensed under the GNU GPL v3.0 (see [LICENSE](LICENSE)).
