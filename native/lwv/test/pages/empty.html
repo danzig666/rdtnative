@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><title>Empty</title><style>
+.layer{position:fixed;inset:0;z-index:10}.layer:not(:empty){background:#fcc}
+p{font:28px sans-serif;margin:30px} .e:empty{background:#0a0;width:300px;height:40px;display:block} .e{border:1px solid #000}
+</style><p>The page shows; a green box, then two without green, then one that is no longer green.
+<p class=e></p><p class=e> </p><p class=e>text</p><p class=e id=later></p><p class=e id=gone>x</p>
+<div class=layer><!--[--><!--]--></div>
+<script>setTimeout(()=>{later.appendChild(document.createElement('b')).textContent='Filled';gone.textContent=''},600)</script>

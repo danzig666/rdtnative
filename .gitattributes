@@ -3,3 +3,5 @@
 *.ps1 text eol=crlf
 *.png binary
 *.ipk binary
+native/lwv/patches/** -text
+native/lwv/fetch.sh text eol=lf
