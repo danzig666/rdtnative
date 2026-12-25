@@ -1,0 +1,8 @@
+<!doctype html><title>Busy</title><meta charset="utf-8"><body style="font:20px sans-serif">
+<p><a href="slow.html">A link while the page's scripts are busy: opens at once, the notice shows, "one" is there before its script ends</a>
+<p><a href="links.html">Another link</a>
+<p><a href="#x" onclick="document.getElementById('n').textContent='pressed';return false">A script's link</a> <span id="n">not pressed</span>
+<p><a href="busy.html#x">Within the page</a>
+<div style="height:1500px"></div><p id="x">Section x
+<div style="position:fixed;right:0;top:150px;width:300px;height:100px;background:#ccc" onclick="this.textContent='box clicked'">over the link</div>
+<script>setInterval(function(){for(var t=Date.now();Date.now()-t<2000;);},20)</script>

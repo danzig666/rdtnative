@@ -10,7 +10,7 @@ use crate::i18n::tr;
 use crate::ui;
 use crate::web::gl::PageGl;
 use crate::web::session::{Session, Setup};
-use crate::web::wire::Msg;
+use crate::web::wire::{Msg, STRIDE};
 use plx_machine::machine::{Cx, Edge, Effects, EntryId, FocusKey, Fx, GroupId, Handled, InputEvent, InputKind, Key, Machine, NavOp, ScreenEvent};
 use plx_machine::present::Provenance;
 use plx_ui::frame::Budget;
@@ -24,6 +24,8 @@ const G: GroupId = GroupId(1);
 const QR: Rect = Rect::new(735.0, 300.0, 450.0, 450.0);
 /// The page has this long to answer BACK (a script may hold it) before the app leaves it.
 const BACK_MS: u32 = 2500;
+/// A press the page does not answer is forgotten after this long.
+const PRESS_MS: u32 = 8000;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act {
@@ -67,6 +69,10 @@ pub struct WebScreen {
     /// The size the page was started with.
     view: (f32, f32),
     loading: bool,
+    /// The site of a link on its way, until its page is drawn: the page shown is the one before.
+    opening: Option<String>,
+    /// OK or a click was sent at this time and the page has not dealt with it yet.
+    pressed: Option<u32>,
     /// Why there is no page to show.
     failed: Option<String>,
     /// A document came at least once: BACK may have somewhere to go in it.
@@ -107,6 +113,8 @@ impl WebScreen {
             page: PageGl::default(),
             view: (1920.0, 1080.0),
             loading: false,
+            opening: None,
+            pressed: None,
             failed: None,
             came: false,
             at: (0.0, 0.0),
@@ -135,6 +143,8 @@ impl WebScreen {
         self.mark = None;
         self.list = false;
         self.asked_back = None;
+        self.opening = None;
+        self.pressed = None;
         self.paused = false;
         self.loading = true;
         self.turning = true;
@@ -166,6 +176,8 @@ impl WebScreen {
     fn fail(&mut self, why: String) {
         self.failed = Some(why);
         self.loading = false;
+        self.opening = None;
+        self.pressed = None;
         self.mark = None;
         self.over = Over::Menu(0);
     }
@@ -304,6 +316,10 @@ impl WebScreen {
                         self.jump = true;
                         self.at = self.to;
                     }
+                    // Some pages are empty until their scripts have run: still on its way.
+                    if !self.loading || f.vertices.len() > 40 * 4 * STRIDE {
+                        self.opening = None;
+                    }
                     drawing.push(Msg::Frame(f));
                 }
                 m => drawing.push(m),
@@ -341,10 +357,18 @@ impl WebScreen {
                 let n = |i: usize| e["focus"][i].as_f64().unwrap_or(0.0) as f32;
                 self.mark = e["focus"].is_array().then(|| Mark { at: Rect::new(n(0), n(1), n(2), n(3)), fixed: e["fixed"].as_bool().unwrap_or(false) });
             }
+            // A link, before anything is asked of the site.
+            "opening" => {
+                self.pressed = None;
+                self.opening = Some(rd_core::media::host(&word("url")));
+            }
+            "pressed" => self.pressed = None,
             "start" => {
                 self.asked_back = None;
+                self.pressed = None;
                 self.loading = true;
                 self.url = word("url");
+                self.opening = Some(rd_core::media::host(&self.url));
             }
             "document" => {
                 self.came = true;
@@ -358,7 +382,12 @@ impl WebScreen {
                     fx.push(Fx::App(RdFx::Toast(format!("{} {status}. {}", tr("The site answered with an error:"), tr("The menu (Left) has other ways to open it.")))));
                 }
             }
-            "done" => self.loading = false,
+            "done" => {
+                self.loading = false;
+                if !self.turning {
+                    self.opening = None;
+                }
+            }
             // Given up for BACK, which comes next.
             "error" if self.asked_back.is_some() => {}
             "error" => {
@@ -377,6 +406,8 @@ impl WebScreen {
             "elsewhere" => {
                 let url = word("url");
                 self.loading = false;
+                self.opening = None;
+                self.pressed = None;
                 self.asked_back = None;
                 if !url.starts_with("http://") && !url.starts_with("https://") {
                     fx.push(Fx::App(RdFx::Toast(tr("This link opens another app, which the TV does not have.").to_string())));
@@ -412,7 +443,12 @@ impl WebScreen {
                 }
             }
             Over::Qr => fx.push(Fx::App(RdFx::OpenBrowser(self.url.clone()))),
-            Over::None if self.mark.is_some() || self.list => self.tell("activate"),
+            Over::None if self.mark.is_some() || self.list => {
+                self.pressed = Some(cx.views.now_ms);
+                self.tell("activate");
+            }
+            // Pressed again while the link is on its way.
+            Over::None if self.opening.is_some() => {}
             Over::None => self.over = Over::Menu(0),
         }
     }
@@ -604,7 +640,10 @@ impl Machine<RdHost> for WebScreen {
                     Over::Qr => self.ok(cx, fx),
                     // The line of hints is the menu's button.
                     Over::None if *y >= self.view.1 => self.over = Over::Menu(0),
-                    Over::None => self.tell(&format!("click {x:.0} {y:.0}")),
+                    Over::None => {
+                        self.pressed = Some(cx.views.now_ms);
+                        self.tell(&format!("click {x:.0} {y:.0}"));
+                    }
                 }
                 fx.invalidate(Provenance::Input);
                 Handled::Yes
@@ -695,6 +734,12 @@ impl Screen<RdHost> for WebScreen {
         self.animate(now);
         let (w, h) = self.view;
         let shown = self.page.ready() && self.failed.is_none();
+        if self.pressed.is_some_and(|t| now.wrapping_sub(t) > PRESS_MS) {
+            self.pressed = None;
+        } else if self.pressed.is_some() {
+            ui::animating();
+        }
+        let waited = |t: Option<u32>| t.is_some_and(|t| now.wrapping_sub(t) > 150);
         if shown {
             let bg = self.page.background();
             p.rect(Rect::new(0.0, 0.0, w, h), 0.0, bg, bg, 0.0);
@@ -706,6 +751,10 @@ impl Screen<RdHost> for WebScreen {
                 // A dark line around the accent's: it shows on any page.
                 p.rring(Rect::new(r.x - 2.0, r.y - 2.0, r.w + 4.0, r.h + 4.0), 10.0, 2.0, [0.0, 0.0, 0.0, 0.55]);
                 p.rring(r, 8.0, 4.0, ui::accent());
+                if self.pressed.is_some() || self.opening.is_some() {
+                    let a = ui::accent();
+                    ui::fill(p, r, 8.0, [a[0], a[1], a[2], 0.35]);
+                }
             }
             drop(scope);
             // How far down.
@@ -720,7 +769,18 @@ impl Screen<RdHost> for WebScreen {
             ui::text_raw(p, &host, 960.0, 120.0, ui::sz(40), ui::WHITE, ui::ALIGN_CENTER, true);
             ui::text(p, "Loading the page\u{2026}", 960.0, 120.0 + ui::sz(40) as f32 * 1.5, ui::sz(28), ui::DIM, ui::ALIGN_CENTER, false);
             ui::spinner(p, now, 960.0, 540.0);
-        } else if shown && self.loading && self.over == Over::None {
+        } else if let Some(site) = self.opening.as_ref().filter(|_| shown && self.over == Over::None) {
+            // The page before is still there: dimmed, with what is coming over it.
+            ui::fill(p, Rect::new(0.0, 0.0, w, h), 0.0, [0.0, 0.0, 0.0, 0.45]);
+            let text = format!("{} {site}", tr("Opening"));
+            let size = ui::sz(32);
+            let wide = (ui::text_width(m, &text, size, true) + 190.0).min(1700.0);
+            let r = Rect::new((1920.0 - wide) / 2.0, (h - 120.0) / 2.0, wide, 120.0);
+            p.shadow(r, 60.0, 30.0, 8.0, [0.0, 0.0, 0.0, 0.5]);
+            ui::fill(p, r, 60.0, [0.12, 0.12, 0.14, 0.97]);
+            ui::spinner_at(p, now, r.x + 68.0, r.y + 60.0, 26.0);
+            ui::text_cut(p, m, &text, r.x + 124.0, r.y + (120.0 - size as f32 * 1.3) / 2.0, wide - 180.0, size, ui::WHITE, ui::ALIGN_LEFT, true);
+        } else if shown && self.over == Over::None && (self.loading || self.turning || waited(self.pressed) || waited(self.asked_back)) {
             let r = Rect::new(1920.0 - 96.0, 20.0, 70.0, 70.0);
             ui::fill(p, r, 35.0, [0.05, 0.05, 0.07, 0.85]);
             ui::spinner_at(p, now, r.x + 35.0, r.y + 35.0, 18.0);

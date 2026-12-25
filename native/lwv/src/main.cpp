@@ -30,6 +30,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <thread>
 
@@ -135,7 +136,9 @@ class Helper {
             return true;
         };
         o.on_document = [this](const std::string &url, long status, const std::string &type, std::string &body) { document(url, status, type, body); };
+        o.on_waiting = [this] { early(); };
         o.on_load_started = [this](const std::string &url) {
+            leaving_ = false;
             left_[at_] = page_ ? page_->scroll_y() : 0;
             at_ = url;
             back_to_ = 0;
@@ -149,6 +152,7 @@ class Helper {
         };
         o.on_load_finished = [this](const std::string &url, const std::string &error) {
             fetching_ = false;
+            if (leaving_) return;  // given up for another
             if (error.empty() && failed_) return;  // the empty page in place of one that did not come
             failed_ = !error.empty();
             if (error.empty()) at_ = url;
@@ -182,6 +186,9 @@ class Helper {
         std::transform(kind.begin(), kind.end(), kind.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         fetching_ = false;
         fresh_ = true;
+        find_section_ = true;
+        early_gap_ = milliseconds(700);
+        waited_ = {};
         const auto is = [&](const char *p) { return kind.rfind(p, 0) == 0; };
         wire_.event("{\"t\":\"document\",\"url\":" + json_text(url) + ",\"status\":" + std::to_string(status) + ",\"type\":" + json_text(kind) + "}");
         if (is("image/") && !is("image/svg")) {
@@ -210,22 +217,24 @@ class Helper {
                 if (page_->update_canvases()) painter_.canvases();
             }
             const bool hurry = hurry_.exchange(false);
-            if (now - last >= gap || hurry || page_->nears_edge()) {
+            // (A page that is being left is not worth drawing again: the next one waits for that.)
+            if (!leaving_ && (now - last >= gap || hurry || page_->nears_edge())) {
                 last = now;
                 if (page_->update() || repaint_.exchange(false)) {
                     if (fresh_) {  // a new document starts at its top (or at its #section)
                         fresh_ = false;
                         page_->scroll_to(0, 0);
-                        if (back_to_ <= 0) section(at_);
+                        page_->update();
+                    }
+                    if (find_section_) {
+                        find_section_ = false;
+                        if (back_to_ <= 0 && page_->scroll_y() <= 0) section(at_);
                         page_->update();
                     }
                     painter_.paint(*page_->display_list(), zoom_);
+                    waited_ = Clock::now();
                     if (verbose_) std::fprintf(stderr, "%6ld ms: %zu ops, %.0f high, %ld kB\n", static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - born_).count()), page_->display_list()->ops.size(), static_cast<double>(page_->display_list()->height), resident_kb());
-                    const std::string t = browser_->title();
-                    if (t != title_) {
-                        title_ = t;
-                        wire_.event("{\"t\":\"title\",\"title\":" + json_text(t) + "}");
-                    }
+                    tell_title();
                 }
                 page_->update_focus_list();
                 // A page with much going on would otherwise be laid out again nonstop: at most a quarter of a core.
@@ -243,6 +252,80 @@ class Helper {
                 }
             }
         }
+    }
+
+    void tell_title() {
+        const std::string t = browser_->title();
+        if (t == title_) return;
+        title_ = t;
+        wire_.event("{\"t\":\"title\",\"title\":" + json_text(t) + "}");
+    }
+
+    // Within the loading of a document, before and between its scripts: what there is of it is shown, as they can take
+    // seconds here. Once its style sheets are there, then every now and then.
+    void early() {
+        if (leaving_ || paused_) return;
+        const auto now = Clock::now();
+        std::optional<std::pair<float, float>> at;
+        {
+            std::lock_guard<std::mutex> lock(click_mutex_);
+            at = click_;
+        }
+        if (at && !fresh_)
+            if (const std::string to = page_->link_at(at->first, at->second); !to.empty()) {
+                {
+                    std::lock_guard<std::mutex> lock(click_mutex_);
+                    click_.reset();
+                }
+                return leave_for(to);
+            }
+        if (!fresh_ && now - waited_ < early_gap_ && !page_->nears_edge()) return;
+        if (fresh_ && now - waited_ < milliseconds(30)) return;
+        waited_ = now;
+        if (!page_->update()) return;
+        const auto dl = page_->display_list();
+        // Next to nothing without its scripts: the page before stays until there is more.
+        if (fresh_ && dl->ops.size() < 40) {
+            repaint_ = true;
+            waited_ = now + milliseconds(400);
+            return;
+        }
+        if (fresh_) {
+            fresh_ = false;
+            page_->scroll_to(0, 0);
+        }
+        painter_.paint(*dl, zoom_);
+        page_->update_focus_list();
+        tell_title();
+        if (verbose_) std::fprintf(stderr, "%6ld ms: early, %zu ops\n", static_cast<long>(std::chrono::duration_cast<milliseconds>(Clock::now() - born_).count()), dl->ops.size());
+        waited_ = Clock::now();
+        // At most a sixth of the time goes into this.
+        early_gap_ = std::clamp(std::chrono::duration_cast<milliseconds>((waited_ - now) * 5), milliseconds(700), milliseconds(6000));
+        come_back();
+        tell();
+    }
+
+    // Any thread: a plain link is opened without asking the page's scripts, which could take seconds over it.
+    void leave_for(const std::string &url) {
+        if (!(set_.local && host_of(url) == "127.0.0.1") && elsewhere(url)) {
+            wire_.event("{\"t\":\"elsewhere\",\"url\":" + json_text(url) + "}");
+            return;
+        }
+        wire_.event("{\"t\":\"opening\",\"url\":" + json_text(url) + "}");
+        {
+            std::lock_guard<std::mutex> lock(click_mutex_);
+            if ((leaving_ || fetching_) && going_ == url) return;  // pressed again: it is on its way
+            next_ = going_ = url;
+            leaving_ = true;
+        }
+        browser_->leave([this] {
+            std::string to;
+            {
+                std::lock_guard<std::mutex> lock(click_mutex_);
+                to.swap(next_);
+            }
+            if (!to.empty()) browser_->go_to(to);  // (else a later one took this one's place)
+        });
     }
 
     // Scrolls to the element a #fragment names.
@@ -321,6 +404,14 @@ class Helper {
         });
     }
 
+    // post(), before what else waits.
+    void first(std::function<void()> fn) {
+        browser_->post_first([this, fn = std::move(fn)] {
+            fn();
+            hurry_ = true;
+        });
+    }
+
     // --- the command thread ---------------------------------------------------------------------------------
 
     void commands() {
@@ -348,7 +439,9 @@ class Helper {
             post([this] { browser_->reload(); });
         } else if (what == "back") {
             if (fetching_) browser_->cancel_load();
-            post([this, page] {
+            // Before what else waits, but not before the page that is being opened.
+            const auto go = [this, page] {
+                hurry_ = true;
                 if (page->list_open()) return page->list_close();
                 returning_ = true;
                 if (!browser_->back()) {
@@ -357,7 +450,8 @@ class Helper {
                 } else {
                     wire_.event("{\"t\":\"went\"}");
                 }
-            });
+            };
+            leaving_ ? browser_->post(go) : browser_->post_first(go);
         } else if (what == "move") {
             int dx = 0, dy = 0;
             in >> dx >> dy;
@@ -375,24 +469,46 @@ class Helper {
             if (page->list_open()) post([page, d] { page->list_move(d * 8); });
             else page->scroll_by(0, static_cast<float>(d) * vh * 0.86f);
         } else if (what == "activate") {
-            post([this, page] {
+            if (!page->list_open()) {
+                std::string to;
+                {
+                    std::lock_guard<std::mutex> lock(focus_mutex_);
+                    const auto fl = page->focus_list();
+                    sync(*fl);
+                    if (const auto *f = focused(*fl); f != nullptr) to = f->link;
+                }
+                if (!to.empty()) return leave_for(to);
+            }
+            first([this, page] {
                 if (page->list_open()) return page->list_choose();
                 const uintptr_t id = focus_id_;
                 if (id == 0) return;
                 page->focus(id);
                 page->activate();
                 typed();
+                wire_.event("{\"t\":\"pressed\"}");
             });
         } else if (what == "click" || what == "hover") {
             float x = 0, y = 0;
             in >> x >> y;
             x /= zoom_, y /= zoom_;
             if (what == "click") {
-                post([this, page, x, y] {
+                {
+                    std::lock_guard<std::mutex> lock(click_mutex_);
+                    click_ = {x, y};
+                }
+                first([this, page, x, y] {
+                    {
+                        std::lock_guard<std::mutex> lock(click_mutex_);
+                        if (!click_) return;  // early() had it
+                        click_.reset();
+                    }
+                    if (const std::string to = page->link_at(x, y); !to.empty()) return leave_for(to);
                     page->pointer_move(x, y);
                     page->pointer_down(x, y);
                     page->pointer_up(x, y);
                     typed();
+                    wire_.event("{\"t\":\"pressed\"}");
                 });
             } else if (!hovering_.exchange(true)) {
                 browser_->post([this, page, x, y] {
@@ -570,7 +686,13 @@ class Helper {
     std::atomic<uintptr_t> focus_id_{0};
     // Engine thread: where each page was left.
     std::string at_, title_;
-    bool failed_ = false, fresh_ = false, verbose_ = false;
+    bool failed_ = false, fresh_ = false, find_section_ = false, verbose_ = false;
+    Clock::time_point waited_{};       // when early() last looked
+    milliseconds early_gap_{700};
+    std::atomic<bool> leaving_{false};  // a link was opened; until its loading starts
+    std::mutex click_mutex_;
+    std::optional<std::pair<float, float>> click_;
+    std::string next_, going_;  // the link being opened, until it is started and after
     const Clock::time_point born_ = Clock::now();
     std::map<std::string, float> left_;
     std::atomic<float> back_to_{0};

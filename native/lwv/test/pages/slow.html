@@ -1,0 +1,6 @@
+<!doctype html><title>Slow</title><meta charset="utf-8"><style>p{color:#060}</style><body style="font:20px sans-serif">
+<p>one: this text is here while the script below still runs for three seconds
+<p>two <p>three <p>four <p>five <p>six <p>seven <p>eight <p>nine <p>ten <p>eleven <p>twelve
+<p><a href="links.html">a link that works meanwhile</a>
+<p>words words words words words words words words words words words words words words words words words words
+<script>for(var t=Date.now();Date.now()-t<3000;);document.body.insertAdjacentHTML('beforeend','<p>and this is the script\'s')</script>

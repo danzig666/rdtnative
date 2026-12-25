@@ -1,5 +1,5 @@
 diff --git a/include/lightwebview.hpp b/include/lightwebview.hpp
-index a2a697c..f72244a 100644
+index a2a697c..3149b38 100644
 --- a/include/lightwebview.hpp
 +++ b/include/lightwebview.hpp
 @@ -110,6 +110,14 @@ struct Options {
@@ -17,27 +17,56 @@ index a2a697c..f72244a 100644
      // Called after on_request allowed it; true: `out` is the answer and the request is not made.
      std::function<bool(const RequestInfo &, ServedResponse &out)> on_intercept;
      std::function<void(const std::string &level, const std::string &text)> on_console;
-@@ -142,6 +150,9 @@ struct Options {
+@@ -142,6 +150,12 @@ struct Options {
      // A navigation of the main document the page asked for (links, forms, location, history): false
      // cancels it (an app opening it elsewhere, say). Not asked for open() and back() from the host.
      std::function<bool(const std::string &url)> on_navigation;
 +    // The main document's answer came: its address, status and Content-Type. `body` is what is about to be read as
 +    // HTML in UTF-8, for the app to change (another encoding, or a file that is not HTML).
 +    std::function<void(const std::string &url, long status, const std::string &content_type, std::string &body)> on_document;
++    // The main document is there and its scripts are about to run, or it waits for one of them: an app may draw what
++    // there is so far (Page::update()). Called often. Not to run scripts or to navigate from, but for leave().
++    std::function<void()> on_waiting;
      // The page called lwvHost.postMessage(text) (main document; text is a string, JSON if the page
      // wants structure). The host answers with Browser::post_message.
      std::function<void(const std::string &text)> on_host_message;
-@@ -213,6 +224,11 @@ class Browser {
+@@ -213,6 +227,16 @@ class Browser {
      // The main document again, as location.reload() does: its URL fetched again, or the markup the app
      // gave (open_html) parsed again; no history entry.
      void reload();
 +    // Any thread: the main document being fetched is given up (on_load_finished hears of it).
 +    void cancel_load();
++    // Any thread: the page shown is being left. Its scripts end at once, so does the fetching of its document, and fn
++    // runs next on the engine thread, before anything else that waits (to go_to() another address, say).
++    void leave(std::function<void()> fn);
++    // Any thread: post(), before anything else that waits; run_for() returns after it.
++    void post_first(std::function<void()> fn);
 +    // Engine thread: Options::scripts and Options::load_images for the documents loaded from now on.
 +    void set_scripts(bool on);
 +    void set_load_images(bool on);
      // A "message" event with data = text on the main document's lwvHost object.
      void post_message(const std::string &text);
+ 
+diff --git a/include/lightwebview_render.hpp b/include/lightwebview_render.hpp
+index 5a54949..d763135 100644
+--- a/include/lightwebview_render.hpp
++++ b/include/lightwebview_render.hpp
+@@ -156,6 +156,7 @@ struct FocusList {
+         int stick = -1;     // as Op::stick, in the list's sticks
+         int scroller = -1;  // the innermost element that scrolls it, in the list's scrollers
+         bool scrolls = false;  // it is that scroller itself, with nothing in it to focus
++        std::string link{};    // of a plain link of the main document to another one: its address
+     };
+     // An element that scrolls what is in it (overflow: auto or scroll, with more than fits).
+     struct Scroller {
+@@ -239,6 +240,8 @@ class Page {
+     void pointer_move(float x, float y);
+     void pointer_down(float x, float y);
+     void pointer_up(float x, float y);
++    // Engine thread: the address of the plain link at a point (as FocusList::Item::link), else "".
++    std::string link_at(float x, float y);
+     // Engine thread: the element under a point, for a hover cursor: "link", "text" or "".
+     std::string hit_kind(float x, float y);
  
 diff --git a/patches/litehtml/9999-z-index-highest.patch b/patches/litehtml/9999-z-index-highest.patch
 new file mode 100644
@@ -448,9 +477,18 @@ index 0000000..4be12c0
 +             if(!el_parent || !el_parent->is_only_child(shared_from_this(), false))
 +             {
 diff --git a/src/browser.cpp b/src/browser.cpp
-index 658202b..23ea169 100644
+index 658202b..a8d2ec1 100644
 --- a/src/browser.cpp
 +++ b/src/browser.cpp
+@@ -1593,7 +1593,7 @@ JSModuleDef *module_load(JSContext *ctx, const char *name, void *) {
+         const auto load = b->want_module(f, name);
+         const auto all = f->modules;
+         const int64_t from = b->now_ms();
+-        for (bool done = false; !done && !b->stop_requested && (b->interactive || !b->out_of_time());) {
++        for (bool done = false; !done && !b->stop_requested && !b->page_left && (b->interactive || !b->out_of_time());) {
+             b->follow_modules(f);
+             {
+                 std::lock_guard<std::mutex> lock(load->mutex);
 @@ -1837,6 +1837,7 @@ Browser::Impl::Impl(Options o) : opt(std::move(o)) {
      wdef.exotic = &named;
      JS_NewClass(rt, window_class, &wdef);
@@ -459,18 +497,40 @@ index 658202b..23ea169 100644
      if (!opt.block_regex.empty()) {
          block = std::make_unique<std::regex>(opt.block_regex, std::regex::ECMAScript | std::regex::icase);
      }
-@@ -2257,6 +2258,10 @@ void Browser::Impl::reload(Frame *f) {
+@@ -2257,6 +2258,32 @@ void Browser::Impl::reload(Frame *f) {
      navigate(f, f->url, nullptr, f == main ? main_html : nullptr);
  }
  
 +void Browser::cancel_load() { impl_->give_up = true; }
++void Browser::post_first(std::function<void()> fn) {
++    {
++        std::lock_guard<std::mutex> lock(impl_->inbox_mutex);
++        impl_->inbox.push_front([b = impl_.get(), fn = std::move(fn)] {
++            fn();
++            b->show_now = true;
++        });
++    }
++    impl_->inbox_cv.notify_all();
++}
++void Browser::leave(std::function<void()> fn) {
++    Impl *b = impl_.get();
++    b->page_left = true;
++    b->give_up = true;
++    post_first([b, fn = std::move(fn)] {
++        b->page_left = false;
++        const size_t had = b->tasks.size();
++        fn();
++        // What it asked for (a navigation) goes before what the page still had to do.
++        if (b->tasks.size() > had) std::rotate(b->tasks.begin(), b->tasks.begin() + static_cast<std::ptrdiff_t>(had), b->tasks.end());
++    });
++}
 +void Browser::set_scripts(bool on) { impl_->opt.scripts = on; }
 +void Browser::set_load_images(bool on) { impl_->opt.load_images = on; }
 +
  void Browser::reload() {
      Impl *b = impl_.get();
      if (b->main != nullptr) b->reload(b->main);
-@@ -2273,6 +2278,7 @@ HttpRequest Browser::Impl::document_request(Frame *f, const std::string &url, co
+@@ -2273,6 +2300,7 @@ HttpRequest Browser::Impl::document_request(Frame *f, const std::string &url, co
          req.body = form->body;
          req.headers.emplace_back("Content-Type", form->type);
      }
@@ -478,7 +538,7 @@ index 658202b..23ea169 100644
      if (f->parent != nullptr && !f->parent->referrer().empty()) req.headers.emplace_back("Referer", f->parent->referrer());
      req.headers.emplace_back("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
      return req;
-@@ -2282,7 +2288,7 @@ void Browser::Impl::load_frame(Frame *f, const std::string &url, const std::stri
+@@ -2282,7 +2310,7 @@ void Browser::Impl::load_frame(Frame *f, const std::string &url, const std::stri
                                 const std::vector<std::pair<std::string, std::string>> &headers, const FormPost *form, HttpResponse *given) {
      std::string html;
      f->url = url;
@@ -487,26 +547,91 @@ index 658202b..23ea169 100644
      f->sandbox_origin = f->parent != nullptr && f->parent->sandbox_origin;
      if (f->element != nullptr && has_attr(f->element, "sandbox")) {
          std::string allowed = " " + attr(f->element, "sandbox") + " ";
-@@ -2308,6 +2314,7 @@ void Browser::Impl::load_frame(Frame *f, const std::string &url, const std::stri
+@@ -2299,6 +2327,7 @@ void Browser::Impl::load_frame(Frame *f, const std::string &url, const std::stri
+         opt.user_agent = other.empty() ? usual_user_agent : other;
+     }
+     if (top && opt.on_load_started) opt.on_load_started(url);
++    if (top) no_document = false;
+     if (srcdoc != nullptr) {
+         html = *srcdoc;
+     } else {
+@@ -2308,9 +2337,10 @@ void Browser::Impl::load_frame(Frame *f, const std::string &url, const std::stri
          if (r.status != 0) {
              f->url = r.url;
              html = std::move(r.body);
 +            if (top && opt.on_document) opt.on_document(r.url, r.status, r.header("content-type"), html);
              if (f == main && result != nullptr) result->ok = true;
              if (top && f->url != url) url_changed(f);  // redirected
-         } else if (top && opt.on_load_finished) {
+-        } else if (top && opt.on_load_finished) {
++        } else if (top && (no_document = true) && opt.on_load_finished) {
+             opt.on_load_finished(url, r.error.empty() ? "no response" : r.error);
+         }
+     }
+@@ -2880,11 +2910,12 @@ void Browser::Impl::run_arrived(Frame *f) {
+ void Browser::Impl::wait_script(Frame *f, ScriptLoad &load) {
+     const int64_t from = now_ms();
+     int64_t busy = 0;
+-    while (!has_arrived(load) && !stop_requested && (interactive || !out_of_time()) && f->ctx != nullptr) {
++    while (!has_arrived(load) && !stop_requested && !page_left && (interactive || !out_of_time()) && f->ctx != nullptr) {
+         const int64_t at = now_ms();
+         if (interactive) deadline_ms = at + opt.script_timeout_ms;  // it limits scripts, not the network
+         follow_modules(f);
+         run_arrived(f);
++        if (f == main && interactive && opt.on_waiting) opt.on_waiting();
+         busy += now_ms() - at;
+         std::unique_lock<std::mutex> lock(load.mutex);
+         load.arrived.wait_for(lock, std::chrono::milliseconds(20), [&load] { return load.done; });
+@@ -2952,6 +2983,7 @@ void Browser::Impl::run_parser_scripts(Frame *f) {
+         }
+         if (wait_for_styles) {
+             wait_for_styles(f);
++            if (f == main && interactive && opt.on_waiting) opt.on_waiting();
+             if (interactive) deadline_ms = now_ms() + opt.script_timeout_ms;  // it limits scripts, not the network
+         }
+         run_script(f, n);
+@@ -3827,7 +3859,8 @@ bool Browser::run_for(int max_ms) {
+     const int64_t end = b.now_ms() + max_ms;
+     bool any = false;
+     for (size_t i = 0; i < b.frames.size(); ++i) b.frames[i]->free_kept();  // no script runs now
+-    while (b.now_ms() < end) {
++    b.show_now = false;
++    while (b.now_ms() < end && !b.show_now) {
+         if (b.step() != Impl::Step::None) {
+             any = true;
+             continue;
+@@ -3899,7 +3932,7 @@ bool Browser::Impl::go_back() {
+ bool Browser::Impl::go_forward() { return traverse(forward, history, 1); }
+ 
+ void Browser::Impl::leave_for_new() {
+-    if (main != nullptr) history.push_back({main->url, main->generation, main_html});
++    if (main != nullptr && !no_document) history.push_back({main->url, main->generation, main_html});
+     forward.clear();
+ }
+ 
 diff --git a/src/impl.hpp b/src/impl.hpp
-index 0209ff9..24a8ad0 100644
+index 0209ff9..c2f525a 100644
 --- a/src/impl.hpp
 +++ b/src/impl.hpp
-@@ -231,6 +231,7 @@ inline bool shows_poster(const MediaState &s) {
+@@ -231,6 +231,10 @@ inline bool shows_poster(const MediaState &s) {
  }
  
  struct Browser::Impl {
 +    std::atomic<bool> give_up{false};  // Browser::cancel_load
++    std::atomic<bool> page_left{false};  // Browser::leave: until its function runs
++    bool show_now = false;             // Browser::post_first's function ran: run_for() ends, for the app to draw
++    bool no_document = false;          // the main document did not come: nothing to go back to
      explicit Impl(Options o);
      ~Impl();
  
+@@ -399,7 +403,7 @@ struct Browser::Impl {
+     void reset();  // drops every frame, task and timer (before a new page)
+ 
+     int64_t now_ms() const;
+-    bool out_of_time() const { return stop_requested || now_ms() >= deadline_ms; }
++    bool out_of_time() const { return stop_requested || page_left || now_ms() >= deadline_ms; }
+ 
+     // Network: every request goes through here (logged, filtered, then made).
+     bool allow(Frame *frame, RequestKind kind, const std::string &method, const std::string &url, const HttpRequest *request = nullptr);
 diff --git a/src/net.cpp b/src/net.cpp
 index 8838f73..06baf4d 100644
 --- a/src/net.cpp
@@ -587,7 +712,7 @@ index 7401a09..c275a67 100644
      // and kept there when it is not null.
      static HttpResponse perform(const HttpRequest &request, CookieJar *jar, const std::string &user_agent, HttpCache *cache = nullptr);
 diff --git a/src/render/page.cpp b/src/render/page.cpp
-index d1a3a39..4b052ba 100644
+index d1a3a39..2ab3eb2 100644
 --- a/src/render/page.cpp
 +++ b/src/render/page.cpp
 @@ -2358,13 +2358,69 @@ class View : public litehtml::document_container {
@@ -685,3 +810,68 @@ index d1a3a39..4b052ba 100644
          }
      }
      for (auto &pr : probes) pr.before = pr.test();
+@@ -3966,7 +4024,8 @@ void Page::Impl::take_sheets() {
+ void Page::Impl::wait_for_styles(Frame *f) {
+     if (f != b.main || css_loading.empty()) return;
+     std::unique_lock<std::mutex> lock(sheets->mutex);
+-    sheets->came.wait_until(lock, first_by, [this] { return sheets->ready.size() >= css_loading.size(); });
++    while (!b.page_left && std::chrono::steady_clock::now() < first_by &&
++           !sheets->came.wait_for(lock, std::chrono::milliseconds(30), [this] { return sheets->ready.size() >= css_loading.size(); })) {}
+     lock.unlock();
+     take_sheets();
+ }
+@@ -4304,6 +4363,26 @@ static bool typed_into(lxb_dom_node_t *n) {
+            type == "password" || type == "number";
+ }
+ 
++// Where a click on `n` goes when that is all it does: a link to another document, not one that opens a menu, moves
++// within the page or is a script's button.
++static std::string plain_link(Frame *f, lxb_dom_node_t *n) {
++    for (; n != nullptr && n->type == LXB_DOM_NODE_TYPE_ELEMENT; n = n->parent) {
++        const std::string tag = tag_name(n);
++        if (tag == "button" || tag == "input" || tag == "select" || tag == "textarea" || tag == "summary" || tag == "label") return "";
++        const std::string role = attr(n, "role");
++        if (role == "button" || role == "tab" || role == "menuitem" || role == "switch" || role == "option" || role == "checkbox") return "";
++        if (tag != "a" || !has_attr(n, "href")) continue;
++        if (has_attr(n, "aria-expanded") || has_attr(n, "aria-haspopup") || has_attr(n, "download")) return "";
++        const std::string url = f->resolve(attr(n, "href"));
++        if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return "";
++        const size_t hash = url.find('#');
++        // "#", "#section", and the page's own address: a script's, or no new document.
++        if (url.substr(0, hash) == f->url.substr(0, f->url.find('#'))) return "";
++        return url;
++    }
++    return "";
++}
++
+ void Page::Impl::collect_focusables(View *v, FocusList &dl) {
+     focus_nodes.clear(), focus_at.clear();
+     if (Frame *on = active_frame(); on != nullptr && on->focused != nullptr && typed_into(on->focused)) {
+@@ -4331,6 +4410,10 @@ void Page::Impl::collect_focusables(View *v, FocusList &dl) {
+     }
+     has_scrollers = !dl.scrollers.empty();
+     for (size_t i = 0; i < focus_nodes.size(); ++i) focus_at.emplace(focus_nodes[i].node, i);
++    for (auto &i : dl.items) {
++        const auto at = focus_at.find(reinterpret_cast<lxb_dom_node_t *>(i.id));
++        if (at != focus_at.end() && focus_nodes[at->second].frame == b.main) i.link = plain_link(b.main, focus_nodes[at->second].node);
++    }
+ }
+ 
+ // Elements in frames come into the list as the main document's are: in document order, the frame's
+@@ -5435,6 +5518,16 @@ void Page::click(float x, float y) {
+     pointer_up(x, y);
+ }
+ 
++std::string Page::link_at(float x, float y) {
++    Impl &p = *impl_;
++    if (p.open_list) return "";
++    Frame *f = nullptr;
++    float fx = 0, fy = 0;
++    lxb_dom_node_t *n = hit_test(p, x, y, &f, &fx, &fy);
++    while (n != nullptr && n->type != LXB_DOM_NODE_TYPE_ELEMENT) n = n->parent;
++    return n != nullptr && f == p.b.main ? plain_link(f, n) : "";
++}
++
+ std::string Page::hit_kind(float x, float y) {
+     Impl &p = *impl_;
+     Frame *f = nullptr;
