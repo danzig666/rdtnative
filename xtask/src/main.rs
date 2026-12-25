@@ -265,7 +265,7 @@ fn build() -> Result<()> {
     println!("built {} ({} KiB; {} KiB with debug info in rdtnative.debug)", binary().display(), size / 1024, dbg / 1024);
     checks::needed(&binary(), true)?;
     build_textshape()?;
-    web::build(&python())
+    web::build(python())
 }
 
 /// The text shaper (`native/textshape`), shipped beside the binary as `libass-plx.so.0`: linked

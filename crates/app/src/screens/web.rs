@@ -311,6 +311,9 @@ impl WebScreen {
         }
         if self.page.apply(drawing) {
             fx.invalidate(Provenance::Lifecycle);
+            if self.failed.is_none() && crate::web::gl::broken() {
+                self.fail(tr("The page viewer did not start.").to_string());
+            }
         }
         if ended {
             self.session = None;

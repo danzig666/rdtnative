@@ -61,6 +61,16 @@ extern "C" {
     fn glBlendFuncSeparate(sc: c_uint, dc: c_uint, sa: c_uint, da: c_uint);
 }
 
+#[cfg(not(any(windows, feature = "sim")))]
+extern "C" {
+    fn glCreateShader(kind: c_uint) -> c_uint;
+    fn glShaderSource(s: c_uint, n: c_int, text: *const *const c_char, lengths: *const c_int);
+    fn glCompileShader(s: c_uint);
+    fn glGetShaderiv(s: c_uint, what: c_uint, out: *mut c_int);
+    fn glGetShaderInfoLog(s: c_uint, room: c_int, len: *mut c_int, out: *mut c_char);
+    fn glGetProgramInfoLog(p: c_uint, room: c_int, len: *mut c_int, out: *mut c_char);
+}
+
 const VS: &std::ffi::CStr = c"
 attribute vec2 a_pos;
 attribute vec2 a_uv;
@@ -142,10 +152,38 @@ fn shared() -> Option<Shared> {
     SHARED.with(|s| *s.get_or_init(|| unsafe { make() }))
 }
 
+/// The program cannot be made on this TV, so pages cannot be shown (the log has the reason).
+pub fn broken() -> bool {
+    shared().is_none()
+}
+
+/// The vendored compiler ends the app when a shader does not compile; a page can do without.
+#[cfg(not(any(windows, feature = "sim")))]
+unsafe fn compile(kind: c_uint, text: &std::ffi::CStr) -> Option<c_uint> {
+    let s = glCreateShader(kind);
+    glShaderSource(s, 1, &text.as_ptr(), std::ptr::null());
+    glCompileShader(s);
+    let mut ok = 0;
+    glGetShaderiv(s, 0x8B81, &mut ok);
+    if ok == 0 {
+        let mut why = [0u8; 1024];
+        glGetShaderInfoLog(s, 1023, std::ptr::null_mut(), why.as_mut_ptr().cast());
+        crate::log(&format!("web: shader {kind:#x}: {}", std::ffi::CStr::from_ptr(why.as_ptr().cast()).to_string_lossy().trim()));
+        return None;
+    }
+    Some(s)
+}
+/// The simulator's core profile needs the vendored compiler's preamble.
+#[cfg(any(windows, feature = "sim"))]
+unsafe fn compile(kind: c_uint, text: &std::ffi::CStr) -> Option<c_uint> {
+    Some(plx_gfx::gfx::gfx_compile(kind, text.as_ptr()))
+}
+
 unsafe fn make() -> Option<Shared> {
+    let (vertex, fragment) = (compile(0x8B31, VS)?, compile(0x8B30, FS)?);
     let program = glCreateProgram();
-    glAttachShader(program, plx_gfx::gfx::gfx_compile(0x8B31, VS.as_ptr()));
-    glAttachShader(program, plx_gfx::gfx::gfx_compile(0x8B30, FS.as_ptr()));
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
     for (i, n) in [c"a_pos", c"a_uv", c"a_shape", c"a_col"].iter().enumerate() {
         glBindAttribLocation(program, i as c_uint, n.as_ptr());
     }
@@ -153,6 +191,12 @@ unsafe fn make() -> Option<Shared> {
     let mut ok = 0;
     glGetProgramiv(program, 0x8B82, &mut ok);
     if ok == 0 {
+        #[cfg(not(any(windows, feature = "sim")))]
+        {
+            let mut why = [0u8; 1024];
+            glGetProgramInfoLog(program, 1023, std::ptr::null_mut(), why.as_mut_ptr().cast());
+            crate::log(&format!("web: {}", std::ffi::CStr::from_ptr(why.as_ptr().cast()).to_string_lossy().trim()));
+        }
         crate::log("web: the page program did not link");
         return None;
     }
