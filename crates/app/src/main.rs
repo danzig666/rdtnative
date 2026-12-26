@@ -9,6 +9,7 @@ mod anim;
 mod bigpic;
 mod awake;
 mod crashtrace; // fatal-signal tracer -> /tmp/rdtnative/crash.log (see `cargo xtask crash`)
+mod earlier;
 mod edge;
 mod errors;
 mod flow;
@@ -33,6 +34,8 @@ mod seen;
 #[cfg(any(windows, feature = "sim"))]
 mod sim;
 mod store;
+mod shared;
+mod sync;
 mod tallpic;
 mod ui;
 mod update;
@@ -316,7 +319,7 @@ fn main() {
                     sdl::SDL_APP_WILLENTERBACKGROUND | sdl::SDL_APP_DIDENTERBACKGROUND => {
                         if foreground {
                             log("lifecycle: background");
-                            rig.flush();
+                            rig.on_background();
                         }
                         foreground = false;
                         FOREGROUND.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -510,7 +513,7 @@ fn main() {
                 sdl::SDL_Delay(plx_machine::idle::IDLE_POLL_MS);
             }
         }
-        rig.flush();
+        rig.on_exit();
         log("rdtnative: exit");
         sdl::SDL_Quit();
     }

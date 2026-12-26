@@ -92,6 +92,16 @@ const LIVE: &[&str] = &["text_scale", "content_scale", "text_ink", "content_font
 /// the page under it must not pick a row.
 const UNASKED_GRACE_MS: u32 = 800;
 
+/// How many lines the title may have.
+fn title_lines(kind: &MenuKind) -> usize {
+    // It says what disconnecting means.
+    if matches!(kind, MenuKind::Confirm(Confirm::SyncLeave)) {
+        3
+    } else {
+        2
+    }
+}
+
 impl MenuScreen {
     pub fn new(entry: EntryId, kind: MenuKind, cx: &Cx<'_, RdHost>) -> Self {
         let mut m = MenuScreen {
@@ -281,9 +291,17 @@ impl MenuScreen {
                 let tr = |s: &str| crate::i18n::tr(s).to_string();
                 let user = st.username().unwrap_or_default();
                 let (ask, go) = match c {
+                    Confirm::SignOut if st.sync.is_connected() => (tr("Sign out of u/{} on all your connected devices? Signing in again needs a phone or a computer.").replace("{}", user), "Sign out"),
                     Confirm::SignOut => (tr("Sign out of u/{}? Signing in again needs a phone or a computer.").replace("{}", user), "Sign out"),
+                    Confirm::Remove(name) if st.sync.is_connected() => (tr("Remove u/{} from all your connected devices? It is signed out with Reddit too.").replace("{}", name), "Remove"),
                     Confirm::Remove(name) => (tr("Remove u/{} from this TV? It is signed out with Reddit too.").replace("{}", name), "Remove"),
+                    Confirm::NewClientId if st.sync.is_connected() => (tr("Save a new client ID? It signs out every account on all your connected devices."), "Save and sign out"),
                     Confirm::ClearRead => (tr("Forget which posts you opened? They stop being dimmed or hidden, and \u{201c}Recently opened\u{201d} is emptied."), "Clear read history"),
+                    Confirm::SyncLeave if st.sync.is_only_admin() => (
+                        tr("Disconnect this TV? Only this TV can add or remove devices: the others go on without it, but no new one can join."),
+                        "Disconnect",
+                    ),
+                    Confirm::SyncLeave => (tr("Disconnect this TV? Your data and logins stay here and on the other devices, but are not shared any more."), "Disconnect"),
                     Confirm::NewClientId => (tr("Save a new client ID? It signs out every account on this TV."), "Save and sign out"),
                 };
                 title = ask;
@@ -331,7 +349,7 @@ impl MenuScreen {
         let row_h = ui::ls(64.0).max(56.0);
         let ts = ui::sz(28);
         let w = 760.0;
-        let title_h = if title.is_empty() { 0.0 } else { ui::sz(28) as f32 * ui::LH * 2.0 + 30.0 };
+        let title_h = if title.is_empty() { 0.0 } else { ui::sz(28) as f32 * ui::LH * title_lines(&self.kind) as f32 + 30.0 };
         let max_rows = ((1000.0 - title_h - 60.0) / row_h).floor().max(3.0) as usize;
         let h = n.min(max_rows) as f32 * row_h;
         let total = title_h + h + 40.0;
@@ -445,6 +463,7 @@ impl MenuScreen {
                     Confirm::Remove(name) => RdFx::RemoveAccount(name),
                     Confirm::ClearRead => RdFx::ClearReadHistory,
                     Confirm::NewClientId => RdFx::SaveApi,
+                    Confirm::SyncLeave => RdFx::SyncDisconnect,
                 }));
             }
             Act::Switch(name) => {
@@ -550,12 +569,12 @@ impl Screen<RdHost> for MenuScreen {
         ui::fill(p, Rect::new(0.0, 0.0, 1920.0, 1080.0), 0.0, [0.0, 0.0, 0.0, if self.live() { 0.2 } else { 0.55 }]);
         let r = self.list.rect;
         let ts = ui::sz(28);
-        let title_h = if self.title.is_empty() { 0.0 } else { ts as f32 * ui::LH * 2.0 + 30.0 };
+        let title_h = if self.title.is_empty() { 0.0 } else { ts as f32 * ui::LH * title_lines(&self.kind) as f32 + 30.0 };
         let panel = Rect::new(r.x - 20.0, r.y - title_h - 20.0, r.w + 40.0, r.h + title_h + 40.0);
         p.shadow(panel, 24.0, 50.0, 12.0, [0.0, 0.0, 0.0, 0.6]);
         ui::fill(p, panel, 24.0, ui::surface(0.1));
         if !self.title.is_empty() {
-            let lines = ui::wrap_lines(f.measure, &self.title, r.w - 20.0, ts, true, 2);
+            let lines = ui::wrap_lines(f.measure, &self.title, r.w - 20.0, ts, true, title_lines(&self.kind));
             for (i, l) in lines.iter().enumerate() {
                 ui::text_cut(p, f.measure, l, r.x + 10.0, panel.y + 24.0 + i as f32 * ts as f32 * ui::LH, r.w - 20.0, ts, ui::WHITE, ui::ALIGN_LEFT, true);
             }

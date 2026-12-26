@@ -1,6 +1,7 @@
 pub mod api;
 pub mod common;
 pub mod ctree;
+pub mod earlier;
 pub mod feed;
 pub mod keyboard;
 pub mod menu;
@@ -13,5 +14,6 @@ pub mod signin;
 pub mod subinfo;
 pub mod slideshow;
 pub mod subs;
+pub mod sync;
 pub mod viewer;
 pub mod web;

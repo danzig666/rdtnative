@@ -114,6 +114,8 @@ fn spec(t: &Typing) -> (String, String, String, usize) {
         Typing::FilterSub => ("Hide a subreddit".into(), "Its posts are left out of Home, Popular and All.".into(), "subreddit name".into(), 30),
         Typing::Reply { .. } => ("Reply".into(), "\u{21B5} starts a new line. Done sends it.".into(), "Write a reply\u{2026}".into(), rd_phone::MULTILINE_MAX_LEN),
         Typing::SignInCode => ("Sign-in code".into(), "The address you copied after Allow, or just the code: the part after code= in it.".into(), "https://\u{2026}?code=\u{2026}".into(), 2048),
+        Typing::SyncCode => ("The other device's number".into(), "The number it shows, or its link. A setup link or a recovery sheet works too.".into(), "123-456-789".into(), 2048),
+        Typing::SyncServer => ("Kybisis server".into(), "Its address, the same on each device. Empty forgets it.".into(), "sync.example.org".into(), 200),
         Typing::IdleSub => ("Idle screen subreddit".into(), "Its pictures fill the screen when the TV is idle. Empty uses r/EarthPorn.".into(), crate::prefs::DEFAULT_IDLE_SUB.into(), 30),
     }
 }
@@ -124,6 +126,7 @@ fn empty_message(t: &Typing) -> Option<&'static str> {
         Typing::Search { .. } => Some("Type something to search for"),
         Typing::GoToSub => Some("Type a subreddit name"),
         Typing::Reply { .. } => Some("The reply is empty"),
+        Typing::SyncCode => Some("Type the number of the other device"),
         _ => None,
     }
 }
@@ -142,6 +145,7 @@ fn problem(target: &Typing, text: &str) -> Option<String> {
             let n = t.trim_start_matches("r/").trim_start_matches("/r/");
             (!n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then(|| "Subreddit names have letters, digits and _ only".to_string())
         }
+        Typing::SyncServer => crate::sync::check_server(t).map(|m| crate::i18n::tr(m).to_string()),
         _ => None,
     }?;
     let mut c = e.chars();

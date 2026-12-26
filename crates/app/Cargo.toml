@@ -27,6 +27,9 @@ rd-phone = { path = "../rd-phone" }
 anyhow.workspace = true
 serde_json.workspace = true
 serde.workspace = true
+# Favourites on other devices (sync.rs). Without its own network stack: requests go through reqwest.
+kybisis-client = { git = "https://github.com/danzig666/kybisis", rev = "e409a27ef4653b004b2e6593d68b07b4079122b5", default-features = false }
+http = "1"
 reqwest.workspace = true
 # Moving GIFs (the version `image` decodes stills with).
 gif = "0.14"
