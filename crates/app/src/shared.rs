@@ -6,7 +6,8 @@
 //! - **Lists** (favourites, filters, searches, recent subreddits): the records are the list. A
 //!   record that is gone is gone from the list.
 //! - **Values** (options, API settings, sorts): a record that is missing says nothing, so what the
-//!   TV has stays. Records are never deleted; "back to the default" is a value too.
+//!   TV has stays. "Back to the default" is a value too. Only restoring an earlier time, when there
+//!   was no record yet, deletes one, and that means the default (not for the API settings).
 //! - **Accounts**: gone only when somebody signed out or removed one. So a TV that merely does not
 //!   have an account yet, or lost its files, never signs out the others.
 //!
@@ -15,29 +16,29 @@
 
 use crate::prefs::{self, Prefs, ReadPosts};
 use crate::seen::{SeenPosts, Visit};
-use kybisis_client::{App, Batch, Error, Items, Value};
+use kybisis_client::{App, Batch, Content, Error, Items, Value};
 use rd_core::config::ApiConfig;
 use rd_core::session::Saved;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 pub const FAVORITES: &str = "favorites";
-const FILTER_SUBS: &str = "filter_subs";
-const FILTER_WORDS: &str = "filter_words";
-const SEARCHES: &str = "searches";
+pub const FILTER_SUBS: &str = "filter_subs";
+pub const FILTER_WORDS: &str = "filter_words";
+pub const SEARCHES: &str = "searches";
 const RECENT: &str = "recent_subs";
-const SETTINGS: &str = "settings";
-const SORTS: &str = "sorts";
+pub const SETTINGS: &str = "settings";
+pub const SORTS: &str = "sorts";
 const API: &str = "api";
 const ACCOUNTS: &str = "accounts";
 
 /// The one record in `api`.
 const REDDIT: &str = "reddit";
 /// As it is written. In lists, the record's ID is the same in lower case.
-const NAME: &str = "name";
+pub const NAME: &str = "name";
 /// Milliseconds since 1970, for lists with the newest first.
 const AT: &str = "at";
-const VALUE: &str = "value";
+pub const VALUE: &str = "value";
 const CLIENT: &str = "client_id";
 const REDIRECT: &str = "redirect_uri";
 const AGENT: &str = "user_agent";
@@ -98,7 +99,7 @@ fn fields<const N: usize>(f: [(&str, &str); N]) -> BTreeMap<String, Value> {
     f.into_iter().map(|(k, v)| (k.to_owned(), Value::text(v))).collect()
 }
 
-fn text<'a>(f: &'a BTreeMap<String, Value>, name: &str) -> Option<&'a str> {
+pub fn text<'a>(f: &'a BTreeMap<String, Value>, name: &str) -> Option<&'a str> {
     match f.get(name) {
         Some(Value::Text(t)) => Some(t),
         _ => None,
@@ -334,13 +335,26 @@ pub fn newer_token(app: &App, s: &Saved) -> Option<String> {
 }
 
 /// Makes the app's data what the records say. `keeps`: the records are about to be replaced, so
-/// accounts that are missing were not signed out.
-pub fn take(app: &App, m: &mut Mine, keeps: bool) -> Result<News, Error> {
+/// accounts that are missing were not signed out. `had`: the records as they were last time.
+pub fn take(app: &App, m: &mut Mine, keeps: bool, had: Option<&Content>) -> Result<News, Error> {
     let mut news = News::default();
     for l in &LISTS {
         news.prefs |= l.take(&app.list(l.collection), m.prefs);
     }
     let was = settings(m.prefs);
+    let gone = |collection| {
+        let (had, now) = (had.filter(|_| !keeps).map(|h| h.collection(collection)), app.list(collection));
+        had.map_or_else(Vec::new, |had| had.keys().filter(|k| !now.contains_key(*k)).cloned().collect::<Vec<String>>())
+    };
+    for key in gone(SETTINGS) {
+        match prefs::opt(&key) {
+            Some(o) => m.prefs.set(&key, o.default),
+            None => set_typed(m.prefs, &key, ""),
+        }
+    }
+    for slot in gone(SORTS) {
+        news.prefs |= m.prefs.sub_sorts.remove(&slot).is_some();
+    }
     for (key, item) in app.list(SETTINGS).iter() {
         let Some(v) = text(&item.fields, VALUE) else { continue };
         match prefs::opt(key) {
@@ -626,7 +640,8 @@ mod tests {
             f(&self.app, &mut Mine { prefs: &mut self.prefs, saved: &mut self.saved, accounts: &mut self.accounts })
         }
         fn take(&mut self) -> News {
-            let news = self.mine(|app, m| take(app, m, false).unwrap());
+            let had = self.had.clone();
+            let news = self.mine(|app, m| take(app, m, false, Some(&had)).unwrap());
             self.same();
             news
         }
@@ -788,7 +803,8 @@ mod tests {
         let mut tv = Tv::new("replace").with(ID, "Bob", "RT");
         tv.fill();
         tv.prefs.sync_accounts.clear();
-        tv.mine(|app, m| take(app, m, true).unwrap());
+        let had = tv.had.clone();
+        tv.mine(|app, m| take(app, m, true, Some(&had)).unwrap());
         assert!(tv.prefs.sync_accounts.is_empty());
         // Now the records are those of the others.
         tv.app.delete(ACCOUNTS, "abcdefghijklmn/bob").unwrap();
@@ -889,5 +905,45 @@ mod tests {
         take_posts(&tv.app, &mut days, &mut read, &mut seen).unwrap();
         assert!(read.after(None).is_empty());
         assert!(seen.get("a").is_some());
+    }
+
+    #[test]
+    fn earlier_lists_and_settings_come_back_but_no_login() {
+        use crate::earlier::{load, What};
+        let mut tv = Tv::new("earlier").with(ID, "Bob", "RT");
+        tv.fill();
+        // It may be from the middle of that. The next change makes another one.
+        tv.app.forget_points().unwrap();
+        tv.prefs.favorites = vec!["aww".into(), "Rust".into()];
+        tv.prefs.set("text_scale", "150");
+        tv.put(1);
+        assert_eq!(tv.prefs.get("text_scale"), "150");
+        let first = load(&tv.app).unwrap();
+        let names = |all: &[crate::earlier::Earlier]| -> Vec<(String, What)> { all.iter().flat_map(|e| &e.changes).map(|c| (c.key.id.clone(), c.what.clone())).collect() };
+        assert_eq!(first.len(), 1);
+        let was = names(&first);
+        assert!(was.contains(&("rust".into(), What::Gone)) && was.iter().any(|(id, w)| id == "text_scale" && matches!(w, What::Value(v) if v.starts_with("100%"))));
+
+        // Somebody ruins it, on another device.
+        tv.prefs.favorites = vec!["ads".into()];
+        tv.login_elsewhere(ID, "Eve", "EV");
+        tv.put(2);
+        let all = load(&tv.app).unwrap();
+        let shown: BTreeSet<&str> = all[0].changes.iter().map(|c| c.key.collection.as_str()).collect();
+        assert!(!shown.contains(ACCOUNTS) && !shown.contains(API), "{shown:?}");
+        let keys = all[0].changes.iter().filter(|c| c.key.collection == SETTINGS).map(|c| c.key.clone()).collect();
+        assert_eq!(tv.app.restore(all[0].id, &keys).unwrap(), 1);
+        assert!(tv.take().prefs);
+        assert_eq!(tv.prefs.get("text_scale"), Prefs::default().get("text_scale"));
+        assert_eq!(tv.prefs.favorites, ["ads"]);
+        assert!(tv.accounts.iter().any(|a| a.username.as_deref() == Some("Eve")));
+
+        // That can be taken back, and then nothing is different from that time.
+        let back = load(&tv.app).unwrap();
+        assert_eq!(back[0].why, kybisis_client::Why::Restore);
+        let keys = back[0].changes.iter().map(|c| c.key.clone()).collect();
+        assert_eq!(tv.app.restore(back[0].id, &keys).unwrap(), 1);
+        tv.take();
+        assert_eq!(tv.prefs.get("text_scale"), "150");
     }
 }

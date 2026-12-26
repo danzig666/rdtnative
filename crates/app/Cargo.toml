@@ -28,7 +28,7 @@ anyhow.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 # Favourites on other devices (sync.rs). Without its own network stack: requests go through reqwest.
-kybisis-client = { git = "https://github.com/danzig666/kybisis", rev = "3430b4e74620e39249ba4b68a8cb3f55b2188b92", default-features = false }
+kybisis-client = { git = "https://github.com/danzig666/kybisis", rev = "ff2bfc06c610931ed619e9f1996708f4663ab05e", default-features = false }
 http = "1"
 reqwest.workspace = true
 # Moving GIFs (the version `image` decodes stills with).

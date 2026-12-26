@@ -374,16 +374,26 @@ pub fn score_line(p: Painter, m: &dyn plx_machine::machine::Measure, item: &Post
 
 /// The time, for the corner of a page.
 pub fn clock(p: Painter, x: f32, y: f32) {
-    let secs = rd_core::now_secs() as i64 + local_offset();
+    let now = rd_core::now_secs() as i64;
+    let secs = now + local_offset(now);
     let (h, m) = ((secs / 3600) % 24, (secs / 60) % 60);
     ui::text_raw(p, &format!("{h:02}:{m:02}"), x, y, ui::sz(34), ui::DIM, ui::ALIGN_RIGHT, true);
 }
 
-/// The TV's UTC offset in seconds (from `localtime` on the TV; the simulator asks the system).
-fn local_offset() -> i64 {
+/// A date and time by the TV's clock.
+pub fn date_time(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let local = secs + local_offset(secs);
+    let (y, m, d) = rd_core::listing::utc_date(local as _);
+    format!("{}, {:02}:{:02}", crate::i18n::full_date(y, m, d), (local / 3600) % 24, (local / 60) % 60)
+}
+
+/// The TV's UTC offset at a time, in seconds (from `localtime` on the TV; the simulator asks the system).
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn local_offset(at: i64) -> i64 {
     #[cfg(unix)]
     unsafe {
-        let t = libc::time(std::ptr::null_mut());
+        let t = at as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         if !libc::localtime_r(&t, &mut tm).is_null() {
             return tm.tm_gmtoff as i64;

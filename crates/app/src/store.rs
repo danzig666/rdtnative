@@ -583,6 +583,8 @@ pub struct Store {
     pub signin_lost: bool,
     /// The sharing with other devices.
     pub sync: crate::sync::View,
+    /// Earlier versions of what is shared, while their pages are open. None: still being read.
+    pub earlier: Option<Vec<crate::earlier::Earlier>>,
 }
 
 impl Store {
@@ -639,6 +641,7 @@ impl Store {
             hidden: None,
             signin_lost: false,
             sync: Default::default(),
+            earlier: None,
         }
     }
 

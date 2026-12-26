@@ -195,7 +195,7 @@ impl Sync {
     fn take(&mut self, app: &App, store: &mut Store) -> Result<News, Error> {
         let status = app.status();
         let content = app.content();
-        let mut news = shared::take(app, &mut store.mine(), self.replaces)?;
+        let mut news = shared::take(app, &mut store.mine(), self.replaces, self.had.as_deref())?;
         if !status.is_connected {
             self.filled = false;
         } else if !self.filled && status.state == State::Current && self.connecting.as_ref().is_none_or(|c| matches!(c.step(), Step::Done { .. })) {
@@ -276,6 +276,11 @@ impl Sync {
         if let Some(Err(e)) = self.app.as_ref().map(shared::clear_read) {
             crate::log(&format!("sync: {e}"));
         }
+    }
+
+    /// For what takes a while, on another thread.
+    pub fn app(&self) -> Option<App> {
+        self.app.clone()
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -497,7 +502,7 @@ mod tests {
         let file = d.join("sync.db");
         let mut s = store(&["AskReddit", "pics"]);
         s.prefs.filter_words = vec!["spoiler".into()];
-        let take = |app: &App, s: &mut Store| shared::take(app, &mut s.mine(), false).unwrap().prefs;
+        let take = |app: &App, s: &mut Store| shared::take(app, &mut s.mine(), false, None).unwrap().prefs;
         let app = opened(&file, &mut s);
         assert!(s.prefs.sync_ready && s.prefs.sync_lists);
         assert!(!take(&app, &mut s));
@@ -541,7 +546,7 @@ mod tests {
         let login = Saved { client_id: "abcdefghijklmn".into(), username: Some("Bob".into()), refresh_token: Some("RT".into()), ..Default::default() };
         (s.saved, s.accounts) = (Some(login.clone()), vec![login]);
         let app = opened(&file, &mut s);
-        shared::take(&app, &mut s.mine(), false).unwrap();
+        shared::take(&app, &mut s.mine(), false, None).unwrap();
         shared::take_posts(&app, &mut Default::default(), &mut s.read, &mut s.seen).unwrap();
         assert!(s.prefs.favorites.is_empty());
         assert_eq!(s.prefs.filter_subs, ["cats"]);

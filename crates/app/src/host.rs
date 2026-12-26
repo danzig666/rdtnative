@@ -19,7 +19,7 @@ use rd_core::media::{self, Media};
 use rd_core::model::{self, Post, Subreddit};
 use rd_core::ratelimit::Priority;
 use rd_core::session::{AuthLost, Saved, Session};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub struct RdHost;
@@ -135,6 +135,9 @@ pub enum RdArg {
     Accounts,
     /// Settings › Sync with other devices.
     Sync,
+    /// Settings › Sync › Earlier versions: the times, or what was different at one of them.
+    Earlier,
+    EarlierAt(i64),
     /// One inbox message in full (by fullname).
     Message(String),
     /// A subreddit's info page: numbers, rules, sidebar. `from_feed`: opened from that
@@ -176,6 +179,8 @@ impl ScreenArg for RdArg {
             RdArg::Accounts => 45,
             RdArg::Message(_) => 46,
             RdArg::Sync => 49,
+            RdArg::Earlier => 50,
+            RdArg::EarlierAt(_) => 51,
             RdArg::SubInfo { .. } => 40,
             RdArg::Profile(_) => 41,
             RdArg::CustomFeeds => 42,
@@ -305,6 +310,10 @@ pub enum RdFx {
     SyncUseRestored,
     SyncStop,
     SyncDisconnect,
+    /// Read the earlier versions of what is shared.
+    LoadEarlier,
+    /// Make these records what they were at a time.
+    RestoreEarlier(i64, BTreeSet<kybisis_client::RecordKey>),
 }
 
 /// How long Yellow can undo a hide.
@@ -412,6 +421,8 @@ impl Mounter<RdHost> for Mount {
             RdArg::PostComments { id } => Box::new(post::PostScreen::new(entry, id.clone(), None).to_comments()),
             RdArg::Accounts => Box::new(settings::SettingsScreen::accounts(entry)),
             RdArg::Sync => Box::new(sync::SyncScreen::new(entry)),
+            RdArg::Earlier => Box::new(earlier::EarlierScreen::new(entry, None)),
+            RdArg::EarlierAt(point) => Box::new(earlier::EarlierScreen::new(entry, Some(*point))),
             RdArg::Message(name) => Box::new(subs::MessageScreen::new(entry, name.clone())),
             RdArg::SubInfo { sub, from_feed } => Box::new(subinfo::SubInfoScreen::new(entry, sub.clone(), *from_feed)),
             RdArg::Profile(name) => Box::new(profile::ProfileScreen::new(entry, name.clone())),
@@ -423,6 +434,7 @@ impl Mounter<RdHost> for Mount {
 
 /// Results workers post back to the main thread.
 enum Work {
+    Earlier(Result<Vec<crate::earlier::Earlier>, String>),
     Feed { epoch: u64, key: FeedKey, more: bool, result: Result<(Vec<Post>, Option<String>), rd_core::RdError> },
     /// A thread (by key) arrived: a preview's `partial` one, or a whole one to `merge` over the
     /// copy on screen.
@@ -780,6 +792,13 @@ impl AppRig {
     fn take(&mut self, w: Work) {
         let now = self.now_ms;
         match w {
+            Work::Earlier(result) => {
+                if let Err(e) = &result {
+                    crate::log(&format!("earlier versions: {e}"));
+                    self.store.toast(format!("{}: {e}", crate::i18n::tr("Something went wrong")), now);
+                }
+                self.store.earlier = Some(result.unwrap_or_default());
+            }
             Work::Feed { epoch, key, more, result } => {
                 if epoch != self.epoch {
                     return;
@@ -2769,6 +2788,22 @@ impl Rig<RdHost> for AppRig {
                 Some(c) => c.accept_restored(),
                 None => self.sync.confirm_restored(),
             },
+            RdFx::LoadEarlier => {
+                self.store.earlier = None;
+                match self.sync.app() {
+                    Some(app) => self.spawn(from, "earlier", move || Work::Earlier(crate::earlier::load(&app).map_err(|e| e.to_string()))),
+                    None => self.store.earlier = Some(Vec::new()),
+                }
+            }
+            RdFx::RestoreEarlier(point, keys) => {
+                let restored = self.sync.app().map(|app| app.restore(point, &keys));
+                let said = match restored {
+                    Some(Ok(n)) => crate::i18n::tr("Restored: {}").replace("{}", &n.to_string()),
+                    Some(Err(e)) => format!("{} {e}", crate::i18n::tr("This could not be restored:")),
+                    None => return,
+                };
+                self.store.toast(said, self.now_ms);
+            }
             RdFx::VisitSub(sub) => {
                 if self.store.prefs.remember_sub(&sub) {
                     store::store_prefs(&self.store.prefs);

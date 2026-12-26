@@ -78,6 +78,8 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   second number on both. Off until you connect a device. Signing out of an account does so on all of
   them. A device that is lost can't be removed from the TV yet, and keeps its logins until you end
   them in your Reddit account. The TV makes no recovery sheet.
+  "Earlier versions" on the same page brings back chosen favourites, filters, searches and
+  settings of an earlier time, on all devices. Logins and the API key are not part of that.
 - **Places:** a subreddit's info page (members, rules, sidebar, join) and user profiles (karma,
   cake day, posts and comments).
 - **Signed in:** vote, save posts and comments, hide (with undo), join and leave subreddits,

@@ -16,7 +16,7 @@ use std::time::Instant;
 
 const G: GroupId = GroupId(1);
 const BASE: u32 = 0x1000_0000;
-const ROWS: usize = 3;
+const ROWS: usize = 4;
 const X: f32 = 160.0;
 /// The left side.
 const W: f32 = 940.0;
@@ -33,6 +33,7 @@ enum Act {
     Different,
     UseRestored,
     Disconnect,
+    Earlier,
 }
 
 /// What the page offers now.
@@ -40,9 +41,11 @@ fn acts(v: &sync::View) -> &'static [Act] {
     match &v.step {
         None if v.is_removed() => &[Act::Close, Act::Disconnect],
         None if v.asks_restored() => &[Act::Close, Act::UseRestored, Act::Disconnect],
-        None if v.is_admin() => &[Act::Close, Act::Connect, Act::Disconnect],
+        None if v.is_admin() => &[Act::Close, Act::Connect, Act::Earlier, Act::Disconnect],
         // Only the device that manages the others can add one.
-        None if v.is_connected() => &[Act::Close, Act::Disconnect],
+        None if v.is_connected() => &[Act::Close, Act::Earlier, Act::Disconnect],
+        // It was connected before, or tried to.
+        None if v.status.is_some() => &[Act::Connect, Act::Server, Act::Earlier],
         None => &[Act::Connect, Act::Server],
         Some(Connect::Code { code: None, .. }) => &[Act::Cancel, Act::Code, Act::Server],
         Some(Connect::Code { .. }) => &[Act::Cancel, Act::Code],
@@ -114,6 +117,7 @@ impl SyncScreen {
                 Act::Same(false) => Row::new("Same number: replace my lists").icon(Icon::Check),
                 Act::Different => Row::new("Not the same number"),
                 Act::UseRestored => Row::new("Go on with this server").icon(Icon::Check),
+                Act::Earlier => Row::new("Earlier versions").icon(Icon::Repeat),
                 Act::Disconnect => Row::new("Disconnect this TV").icon(Icon::Leave),
             })
             .collect()
@@ -133,13 +137,14 @@ impl SyncScreen {
             Act::Same(merge) => fx.push(Fx::App(RdFx::SyncConfirm(merge))),
             Act::Different => fx.push(Fx::App(RdFx::SyncDecline)),
             Act::UseRestored => fx.push(Fx::App(RdFx::SyncUseRestored)),
+            Act::Earlier => fx.push(Fx::Nav(NavOp::Push(RdArg::Earlier))),
             Act::Disconnect => fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Confirm(Confirm::SyncLeave))))),
         }
     }
 }
 
 /// Draws lines from `y` down and returns where the next ones go.
-fn para(p: Painter, f: &dyn plx_machine::machine::Measure, s: &str, y: f32, size: i32, ink: [f32; 4], bold: bool, max: usize) -> f32 {
+pub(super) fn para(p: Painter, f: &dyn plx_machine::machine::Measure, s: &str, y: f32, size: i32, ink: [f32; 4], bold: bool, max: usize) -> f32 {
     let mut y = y;
     for l in ui::wrap_lines(f, crate::i18n::tr(s), W, size, bold, max) {
         ui::text_raw(p, &l, X, y, size, ink, ui::ALIGN_LEFT, bold);
@@ -375,10 +380,10 @@ mod tests {
 
     #[test]
     fn only_a_managing_tv_offers_what_it_may_do() {
-        assert_eq!(acts(&connected(true, State::Current)), [Act::Close, Act::Connect, Act::Disconnect]);
+        assert_eq!(acts(&connected(true, State::Current)), [Act::Close, Act::Connect, Act::Earlier, Act::Disconnect]);
         assert_eq!(acts(&connected(true, State::Restored)), [Act::Close, Act::UseRestored, Act::Disconnect]);
         for state in [State::Current, State::Restored] {
-            assert_eq!(acts(&connected(false, state)), [Act::Close, Act::Disconnect]);
+            assert_eq!(acts(&connected(false, state)), [Act::Close, Act::Earlier, Act::Disconnect]);
         }
         // Also one that managed the others until it was removed.
         for was_admin in [true, false] {
