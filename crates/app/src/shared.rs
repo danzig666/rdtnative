@@ -16,7 +16,7 @@
 
 use crate::prefs::{self, Prefs, ReadPosts};
 use crate::seen::{SeenPosts, Visit};
-use kybisis_client::{App, Batch, Content, Error, Items, Value};
+use kybisis_client::{App, Batch, Error, Items, Value};
 use rd_core::config::ApiConfig;
 use rd_core::session::Saved;
 use std::collections::{BTreeMap, BTreeSet};
@@ -235,11 +235,12 @@ fn put_account(batch: &mut Batch, id: &str, s: &Saved) {
 // All of it --------------------------------------------------------------------------------------
 
 /// Stores what the user changed on this TV since `then`. `had` has the records of that moment.
-/// Returns whether `sync_accounts` has more now. If the TV forgot that, it would take an account
-/// that somebody signed out of for one that the others do not have yet.
+/// Returns whether `sync_accounts` or `sync_values` has more now. If the TV forgot that, it would
+/// take an account that somebody signed out of for one that the others do not have yet.
 pub fn put(app: &App, then: &Then, m: &mut Mine, had: impl Fn(&str) -> Arc<Items>, now_ms: i64) -> Result<bool, Error> {
     let mut before = then.prefs.clone();
     let now = tokens(m);
+    let mut values = Vec::new();
     app.batch(|batch| {
         for l in &LISTS {
             let (before, after) = ((l.of)(&mut before), (l.of)(m.prefs));
@@ -250,9 +251,11 @@ pub fn put(app: &App, then: &Then, m: &mut Mine, had: impl Fn(&str) -> Arc<Items
         let was = settings(&then.prefs);
         for (key, value) in settings(m.prefs).iter().filter(|(k, v)| was.get(*k) != Some(v)) {
             batch.put(SETTINGS, key, fields([(VALUE, value)]));
+            values.push(format!("{SETTINGS}/{key}"));
         }
         for (slot, sort) in m.prefs.sub_sorts.iter().filter(|(k, v)| then.prefs.sub_sorts.get(*k) != Some(v) && is_sort(k, v)) {
             batch.put(SORTS, slot, fields([(VALUE, sort)]));
+            values.push(format!("{SORTS}/{slot}"));
         }
         if let Some(api) = api_of(m.saved.as_ref()).filter(|a| then.api.as_ref() != Some(a)) {
             put_api(batch, &api);
@@ -262,10 +265,11 @@ pub fn put(app: &App, then: &Then, m: &mut Mine, had: impl Fn(&str) -> Arc<Items
         }
     })?;
     let known = m.prefs.sync_accounts.len();
+    let is_new = values.into_iter().fold(false, |any, v| m.prefs.sync_values.insert(v) || any);
     for id in now.into_keys().filter(|id| !then.tokens.contains_key(id)) {
         know(m.prefs, id);
     }
-    Ok(m.prefs.sync_accounts.len() > known)
+    Ok(is_new || m.prefs.sync_accounts.len() > known)
 }
 
 /// The lists that are on the TV already go in once. Later the records count.
@@ -281,17 +285,21 @@ pub fn seed_lists(app: &App, p: &mut Prefs, only_new: bool, now_ms: i64) -> Resu
 pub fn fill(app: &App, m: &mut Mine) -> Result<(), Error> {
     let (values, sorts) = (app.list(SETTINGS), app.list(SORTS));
     let default = settings(&Prefs::default());
+    let mut new = Vec::new();
     app.batch(|batch| {
         for (key, value) in settings(m.prefs).iter().filter(|(k, v)| !values.contains_key(**k) && default.get(*k) != Some(v)) {
             batch.put(SETTINGS, key, fields([(VALUE, value)]));
+            new.push(format!("{SETTINGS}/{key}"));
         }
         for (slot, sort) in m.prefs.sub_sorts.iter().filter(|(k, v)| !sorts.contains_key(*k) && is_sort(k, v)) {
             batch.put(SORTS, slot, fields([(VALUE, sort)]));
+            new.push(format!("{SORTS}/{slot}"));
         }
         if let Some(api) = api_of(m.saved.as_ref()).filter(|_| app.get(API, REDDIT).is_none()) {
             put_api(batch, &api);
         }
     })?;
+    m.prefs.sync_values.extend(new);
     fill_accounts(app, m)
 }
 
@@ -335,25 +343,27 @@ pub fn newer_token(app: &App, s: &Saved) -> Option<String> {
 }
 
 /// Makes the app's data what the records say. `keeps`: the records are about to be replaced, so
-/// accounts that are missing were not signed out. `had`: the records as they were last time.
-pub fn take(app: &App, m: &mut Mine, keeps: bool, had: Option<&Content>) -> Result<News, Error> {
+/// accounts that are missing were not signed out.
+pub fn take(app: &App, m: &mut Mine, keeps: bool) -> Result<News, Error> {
     let mut news = News::default();
     for l in &LISTS {
         news.prefs |= l.take(&app.list(l.collection), m.prefs);
     }
     let was = settings(m.prefs);
-    let gone = |collection| {
-        let (had, now) = (had.filter(|_| !keeps).map(|h| h.collection(collection)), app.list(collection));
-        had.map_or_else(Vec::new, |had| had.keys().filter(|k| !now.contains_key(*k)).cloned().collect::<Vec<String>>())
-    };
-    for key in gone(SETTINGS) {
-        match prefs::opt(&key) {
-            Some(o) => m.prefs.set(&key, o.default),
-            None => set_typed(m.prefs, &key, ""),
+    if !keeps {
+        let known: BTreeSet<String> = [SETTINGS, SORTS].iter().flat_map(|c| app.list(c).keys().map(|id| format!("{c}/{id}")).collect::<Vec<_>>()).collect();
+        for gone in m.prefs.sync_values.clone().iter().filter(|k| !known.contains(*k)) {
+            match gone.split_once('/') {
+                Some((SETTINGS, key)) => match prefs::opt(key) {
+                    Some(o) => m.prefs.set(key, o.default),
+                    None => set_typed(m.prefs, key, ""),
+                },
+                Some((SORTS, slot)) => drop(m.prefs.sub_sorts.remove(slot)),
+                _ => {}
+            }
         }
-    }
-    for slot in gone(SORTS) {
-        news.prefs |= m.prefs.sub_sorts.remove(&slot).is_some();
+        news.prefs |= m.prefs.sync_values != known;
+        m.prefs.sync_values = known;
     }
     for (key, item) in app.list(SETTINGS).iter() {
         let Some(v) = text(&item.fields, VALUE) else { continue };
@@ -640,8 +650,7 @@ mod tests {
             f(&self.app, &mut Mine { prefs: &mut self.prefs, saved: &mut self.saved, accounts: &mut self.accounts })
         }
         fn take(&mut self) -> News {
-            let had = self.had.clone();
-            let news = self.mine(|app, m| take(app, m, false, Some(&had)).unwrap());
+            let news = self.mine(|app, m| take(app, m, false).unwrap());
             self.same();
             news
         }
@@ -803,8 +812,7 @@ mod tests {
         let mut tv = Tv::new("replace").with(ID, "Bob", "RT");
         tv.fill();
         tv.prefs.sync_accounts.clear();
-        let had = tv.had.clone();
-        tv.mine(|app, m| take(app, m, true, Some(&had)).unwrap());
+        tv.mine(|app, m| take(app, m, true).unwrap());
         assert!(tv.prefs.sync_accounts.is_empty());
         // Now the records are those of the others.
         tv.app.delete(ACCOUNTS, "abcdefghijklmn/bob").unwrap();
@@ -945,5 +953,33 @@ mod tests {
         assert_eq!(tv.app.restore(back[0].id, &keys).unwrap(), 1);
         tv.take();
         assert_eq!(tv.prefs.get("text_scale"), "150");
+    }
+
+    #[test]
+    fn a_tv_that_was_off_takes_a_restored_default() {
+        let mut tv = Tv::new("default");
+        tv.app.batch(|b| {
+            b.put(SETTINGS, "text_scale", fields([(VALUE, "120")]));
+            b.put(SORTS, "rust", fields([(VALUE, "new")]));
+        }).unwrap();
+        tv.take();
+        assert_eq!((tv.prefs.get("text_scale"), tv.prefs.sub_sorts.len()), ("120", 1));
+        // Another TV restored a time without them while this one was off. It only has its files.
+        tv.app.batch(|b| {
+            b.delete(SETTINGS, "text_scale");
+            b.delete(SORTS, "rust");
+        }).unwrap();
+        assert!(tv.take().prefs);
+        tv.fill();
+        assert!(tv.app.get(SETTINGS, "text_scale").is_none() && tv.app.get(SORTS, "rust").is_none());
+        assert_eq!((tv.prefs.get("text_scale"), tv.prefs.sub_sorts.len()), ("100", 0));
+        // What this TV has and the others never had goes to them.
+        tv.prefs.set("theme", "black");
+        tv.same();
+        tv.take();
+        tv.fill();
+        assert!(tv.app.get(SETTINGS, "theme").is_some());
+        assert_eq!(tv.take(), News::default());
+        assert_eq!(tv.prefs.get("theme"), "black");
     }
 }

@@ -195,7 +195,7 @@ impl Sync {
     fn take(&mut self, app: &App, store: &mut Store) -> Result<News, Error> {
         let status = app.status();
         let content = app.content();
-        let mut news = shared::take(app, &mut store.mine(), self.replaces, self.had.as_deref())?;
+        let mut news = shared::take(app, &mut store.mine(), self.replaces)?;
         if !status.is_connected {
             self.filled = false;
         } else if !self.filled && status.state == State::Current && self.connecting.as_ref().is_none_or(|c| matches!(c.step(), Step::Done { .. })) {
@@ -326,6 +326,7 @@ impl Sync {
         if !merge {
             // They are about to be missing without anybody having signed out.
             prefs.sync_accounts.clear();
+            prefs.sync_values.clear();
             store::store_prefs(prefs);
         }
         c.confirm(merge);
@@ -382,6 +383,7 @@ fn open(path: PathBuf, store: &mut Store, net: Option<Arc<dyn Transport>>, save:
     if !path.exists() && (prefs.sync_ready || prefs.sync_lists) {
         (prefs.sync_ready, prefs.sync_lists) = (false, false);
         prefs.sync_accounts.clear();
+        prefs.sync_values.clear();
         save(prefs);
     }
     let mut options = Options::new(path, APP);
@@ -502,7 +504,7 @@ mod tests {
         let file = d.join("sync.db");
         let mut s = store(&["AskReddit", "pics"]);
         s.prefs.filter_words = vec!["spoiler".into()];
-        let take = |app: &App, s: &mut Store| shared::take(app, &mut s.mine(), false, None).unwrap().prefs;
+        let take = |app: &App, s: &mut Store| shared::take(app, &mut s.mine(), false).unwrap().prefs;
         let app = opened(&file, &mut s);
         assert!(s.prefs.sync_ready && s.prefs.sync_lists);
         assert!(!take(&app, &mut s));
@@ -546,7 +548,7 @@ mod tests {
         let login = Saved { client_id: "abcdefghijklmn".into(), username: Some("Bob".into()), refresh_token: Some("RT".into()), ..Default::default() };
         (s.saved, s.accounts) = (Some(login.clone()), vec![login]);
         let app = opened(&file, &mut s);
-        shared::take(&app, &mut s.mine(), false, None).unwrap();
+        shared::take(&app, &mut s.mine(), false).unwrap();
         shared::take_posts(&app, &mut Default::default(), &mut s.read, &mut s.seen).unwrap();
         assert!(s.prefs.favorites.is_empty());
         assert_eq!(s.prefs.filter_subs, ["cats"]);

@@ -392,6 +392,10 @@ pub struct Prefs {
     /// is missing there, somebody signed out of it.
     #[serde(default)]
     pub sync_accounts: Vec<String>,
+    /// The settings and sorts that had a shared record. If it is missing, somebody restored a time
+    /// when they were at the default. Stored, because this TV may be off while that happens.
+    #[serde(default)]
+    pub sync_values: std::collections::BTreeSet<String>,
 }
 
 impl Prefs {
