@@ -22,7 +22,7 @@ if [ ! -d third_party/lightwebview ]; then
 fi
 if [ ! -d third_party/libwebp ]; then
     f=third_party/libwebp.tar.gz
-    curl -fsSL -o "$f" "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$WEBP.tar.gz"
+    curl -fsSL --retry 3 -o "$f" "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$WEBP.tar.gz"
     echo "$WEBP_SHA  $f" | sha256sum -c -
     tar -xzf "$f" -C third_party
     mv "third_party/libwebp-$WEBP" third_party/libwebp
@@ -33,10 +33,10 @@ if [ ! -f third_party/filters/easylist-cookies.txt ]; then
     rm -rf third_party/filters.tmp
     mkdir third_party/filters.tmp
     for f in easylist easyprivacy; do
-        curl -fsSL -o "third_party/filters.tmp/$f.txt" "https://easylist.to/easylist/$f.txt"
+        curl -fsSL --retry 3 -o "third_party/filters.tmp/$f.txt" "https://easylist.to/easylist/$f.txt"
         grep -q '^! Title: Easy' "third_party/filters.tmp/$f.txt"
     done
-    curl -fsSL -o third_party/filters.tmp/easylist-cookies.txt https://secure.fanboy.co.nz/fanboy-cookiemonster.txt
+    curl -fsSL --retry 3 -o third_party/filters.tmp/easylist-cookies.txt https://secure.fanboy.co.nz/fanboy-cookiemonster.txt
     grep -q '^! Title: Easylist Cookie' third_party/filters.tmp/easylist-cookies.txt
     rm -rf third_party/filters
     mv third_party/filters.tmp third_party/filters

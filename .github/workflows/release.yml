@@ -22,7 +22,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,6 +30,10 @@ jobs:
           python-version: "3.12"
       - name: zig (via the ziglang wheel, same version as ytnative)
         run: python -m pip install ziglang==0.13.0
+      - name: Page viewer sources (Lightwebview, libwebp, ad blocker lists)
+        run: |
+          python -m pip install cmake ninja
+          sh native/lwv/fetch.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: armv7-unknown-linux-gnueabi
@@ -49,6 +53,12 @@ jobs:
         run: cargo test
       - name: Cross-build (stub-only link) + DT_NEEDED check + IPK
         run: cargo xtask ipk
+      - name: The package has the page viewer and the ad blocker
+        run: |
+          ar p target/ipk/*.ipk data.tar.gz | tar tz > files.txt
+          for f in lwv-page web/blocklist web/LiberationSans-Regular.ttf; do
+            grep -q "io.github.danzig666.rdtnative/$f\$" files.txt || { echo "::error::$f is not in the package"; exit 1; }
+          done
       - name: Crash symbolizer self-test
         run: cargo xtask crash --selftest
       - name: Homebrew Channel manifest and repository index

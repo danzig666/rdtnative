@@ -5,8 +5,9 @@ Releases are built by GitHub Actions (`.github/workflows/release.yml`), not on a
 1. Set the new version in `crates/app/pkg/appinfo.json` (and `version` in the workspace
    `Cargo.toml`), and write the notes in `docs/releases/v<version>.md`.
 2. Commit, push, and tag: `git tag v<version> && git push origin v<version>`.
-3. The workflow checks that the tag matches `appinfo.json`, runs the tests, cross-builds the IPK
-   (with the DT_NEEDED check), and publishes the release with:
+3. The workflow checks that the tag matches `appinfo.json`, runs the tests, fetches and
+   builds the page viewer (`native/lwv`, with that day's ad blocker lists), cross-builds the IPK
+   (with the DT_NEEDED check; it stops if the viewer is not in it), and publishes the release with:
    - `io.github.danzig666.rdtnative_<version>_arm.ipk`
    - `io.github.danzig666.rdtnative.manifest.json` (webOS Homebrew Channel package manifest)
    - `repo.json` (a one-app Homebrew Channel repository)

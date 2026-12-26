@@ -65,6 +65,18 @@ jobs:
           python-version: "3.12"
       - name: zig (via the ziglang wheel, same version as ytnative)
         run: python -m pip install ziglang==0.13.0
+      - name: Page viewer, as built before from the same files
+        uses: actions/cache@v4
+        with:
+          path: |
+            native/lwv/third_party/lightwebview
+            native/lwv/third_party/libwebp
+            target/lwv-tv
+          key: lwv-${{ hashFiles('native/lwv/fetch.sh', 'native/lwv/patches/**', 'native/lwv/src/**', 'native/lwv/CMakeLists.txt', 'native/lwv/toolchain-tv.cmake') }}
+      - name: Page viewer sources (Lightwebview, libwebp, ad blocker lists)
+        run: |
+          python -m pip install cmake ninja
+          sh native/lwv/fetch.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: armv7-unknown-linux-gnueabi
@@ -73,6 +85,12 @@ jobs:
           key: armv7
       - name: Cross-build (stub-only link) + DT_NEEDED check + IPK
         run: cargo xtask ipk
+      - name: The package has the page viewer and the ad blocker
+        run: |
+          ar p target/ipk/*.ipk data.tar.gz | tar tz > files.txt
+          for f in lwv-page web/blocklist web/LiberationSans-Regular.ttf; do
+            grep -q "io.github.danzig666.rdtnative/$f\$" files.txt || { echo "::error::$f is not in the package"; exit 1; }
+          done
       - name: Crash symbolizer self-test
         run: cargo xtask crash --selftest
       - uses: actions/upload-artifact@v4
