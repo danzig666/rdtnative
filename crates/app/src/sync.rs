@@ -444,6 +444,7 @@ pub fn state_text(state: State) -> &'static str {
         State::Removed => "This TV was removed",
         State::Storage => "This TV's storage is full",
         State::Failing => "Something went wrong",
+        State::Moving => "Moving to another server\u{2026}",
     }
 }
 
