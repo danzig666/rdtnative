@@ -268,43 +268,44 @@ struct Head {
     title: Vec<String>,
     /// The picture's height (none: no picture).
     pic_h: Option<f32>,
-    /// The post's text (none: no text shown).
+    /// The post's text, under the picture if there is one (none: no text shown).
     text: Option<std::rc::Rc<richtext::Laid>>,
     link: bool,
     /// Room the whole part takes.
     h: f32,
 }
 
-fn head_layout(it: &PostItem, w: f32, view: f32, thumbs: bool) -> Head {
+fn head_layout(it: &PostItem, w: f32, view: f32, thumbs: bool, covered: bool) -> Head {
     let ms = ui::sz(21) as f32 * ui::LH;
     let ts = ui::sz(32);
     let title = richtext::wrap_title(&it.post.title, w, ts, true, 3);
     let mut y = ms + 6.0 + richtext::title_h(title.len(), ts) + 8.0 + ms + 16.0;
-    let (mut pic_h, mut text, mut link) = (None, None, false);
-    match preview_pic(it).filter(|_| thumbs) {
+    let (mut pic_h, mut link) = (None, false);
+    let pic = preview_pic(it).filter(|_| thumbs);
+    // (Under a blurred picture the text waits too, until the post is opened.)
+    let text = (!it.post.selftext.trim().is_empty() && !(covered && pic.is_some()))
+        .then(|| richtext::cached(&format!("prev:{}:{}", it.post.id, w as u32), &it.post.selftext, w, ui::csz(24)));
+    match pic {
         Some((_, pw, ph)) => {
-            // A picture or video post fills the pane; a link's picture takes about half of it.
+            // A picture or video post fills the pane, down to the start of its text if it has one (a short
+            // text shows whole); a link's picture takes about half of it.
             // (Exactly the pane's height: Down then moves on to the comments at once.)
-            let max = if media_post(it, thumbs) { view - y - 18.0 } else { (view - y) * 0.55 };
+            let under = text.as_ref().map_or(0.0, |t| (t.h + 18.0).min(view * 0.28));
+            let max = if media_post(it, thumbs) { view - y - 18.0 - under } else { (view - y) * 0.55 };
             let h = if pw > 0 && ph > 0 { (w * ph as f32 / pw as f32).min(max) } else { max.min(480.0) };
             let h = h.max(120.0);
             pic_h = Some(h);
             y += h + 18.0;
         }
-        None if !it.post.selftext.trim().is_empty() => {
-            let laid = richtext::cached(&format!("prev:{}:{}", it.post.id, w as u32), &it.post.selftext, w, ui::csz(24));
-            y += laid.h + 18.0;
-            text = Some(laid);
+        None if text.is_none() && matches!(it.media, Media::Link { .. }) => {
+            link = true;
+            y += ui::sz(21) as f32 * 1.6;
         }
-        None => {
-            if matches!(it.media, Media::Link { .. }) {
-                link = true;
-                y += ui::sz(21) as f32 * 1.6;
-            }
-        }
+        None => {}
     }
-    // Comments start right under the picture (a picture is never taller than the pane allows).
-    let _ = view;
+    if let Some(t) = &text {
+        y += t.h + 18.0;
+    }
     Head { title, pic_h, text, link, h: y }
 }
 
@@ -966,7 +967,7 @@ impl FeedScreen {
             .and_then(|i| ctree::anchor(&self.pv_rows.borrow(), i.checked_sub(1)?))
             .and_then(|(i, name, under)| Some((name, self.pv.top(i + 1)?, under)));
         let w = inner.w;
-        let mut heights = vec![head_layout(it, w, inner.h, Self::thumbs_on(cx)).h];
+        let mut heights = vec![head_layout(it, w, inner.h, Self::thumbs_on(cx), Self::covered(cx, it)).h];
         heights.extend(rows.iter().map(|c| ctree::height(c, w)));
         self.pv.set_heights(&heights);
         if let Some((name, was, under)) = anchor {
@@ -1945,7 +1946,7 @@ impl FeedScreen {
         *self.preview_media.borrow_mut() = None;
         let inner = self.pv.rect;
         let thumbs = Self::thumbs_on(cx);
-        let head = head_layout(it, inner.w, inner.h, thumbs);
+        let head = head_layout(it, inner.w, inner.h, thumbs, Self::covered(cx, it));
         let Some(r0) = self.pv.screen_rect(0) else { return };
         // What scrolls is cut at the padding, out of the pane's rounded edge.
         let inner_clip = plx_ui::screen::ClipScope::open_in(p, Rect::new(pane.x, inner.y - 6.0, pane.w, inner.h + 12.0));
@@ -1995,12 +1996,14 @@ impl FeedScreen {
                 if blur {
                     common::badge(p, m, r.x + 12.0, r.y + 12.0, if it.post.over_18 { "NSFW" } else { "SPOILER" }, common::NSFW_RED, ui::WHITE, ui::sz(20));
                 }
-            } else if let Some(laid) = &head.text {
-                richtext::draw(p, laid, x, y, pane, [0.9, 0.9, 0.92, 1.0], false);
+                y += h + 18.0;
             } else if head.link {
                 if let Media::Link { url, .. } = &it.media {
                     ui::text_cut(p, m, url, x, y, w, ui::sz(21), ui::accent(), ui::ALIGN_LEFT, false);
                 }
+            }
+            if let Some(laid) = &head.text {
+                richtext::draw(p, laid, x, y, pane, [0.9, 0.9, 0.92, 1.0], false);
             }
         }
         // The comments under the post; their pictures are covered like the post's own.
