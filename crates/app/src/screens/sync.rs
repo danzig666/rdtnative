@@ -38,6 +38,7 @@ enum Act {
 /// What the page offers now.
 fn acts(v: &sync::View) -> &'static [Act] {
     match &v.step {
+        None if v.is_removed() => &[Act::Close, Act::Disconnect],
         None if v.asks_restored() => &[Act::Close, Act::UseRestored, Act::Disconnect],
         None if v.is_admin() => &[Act::Close, Act::Connect, Act::Disconnect],
         // Only the device that manages the others can add one.
@@ -234,6 +235,10 @@ impl Screen<RdHost> for SyncScreen {
             ui::text(p, what, X + 110.0, y + 40.0, ls, ui::WHITE, ui::ALIGN_LEFT, true);
         };
         match &v.step {
+            None if v.is_removed() => {
+                let y = para(p, m, "This TV was removed", y, ls, ui::accent(), true, 2);
+                para(p, m, "The favourites stay here, but are no longer shared. To share them again, first choose “Disconnect this TV”, then connect it.", y + 16.0, ls, ui::WHITE, false, 4);
+            }
             None if v.is_connected() => {
                 let status = v.status.as_ref();
                 let mut y = para(p, m, "Your favourite subreddits are shared between these devices:", y, ls, ui::WHITE, true, 2) + 16.0;
@@ -370,6 +375,10 @@ mod tests {
         assert_eq!(acts(&connected(true, State::Restored)), [Act::Close, Act::UseRestored, Act::Disconnect]);
         for state in [State::Current, State::Restored] {
             assert_eq!(acts(&connected(false, state)), [Act::Close, Act::Disconnect]);
+        }
+        // Also one that managed the others until it was removed.
+        for was_admin in [true, false] {
+            assert_eq!(acts(&connected(was_admin, State::Removed)), [Act::Close, Act::Disconnect]);
         }
     }
 }

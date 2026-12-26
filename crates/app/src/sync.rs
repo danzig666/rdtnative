@@ -80,6 +80,11 @@ impl View {
         self.is_connected() && self.status.as_ref().is_some_and(|s| s.is_admin)
     }
 
+    /// Another device disconnected this one.
+    pub fn is_removed(&self) -> bool {
+        self.is_connected() && self.status.as_ref().is_some_and(|s| s.state == State::Removed)
+    }
+
     /// Nobody could add or remove devices without this TV.
     pub fn is_only_admin(&self) -> bool {
         self.is_admin() && self.devices.len() > 1 && !self.devices.iter().any(|d| d.is_admin && !d.is_this)
