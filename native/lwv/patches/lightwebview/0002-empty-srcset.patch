@@ -1,0 +1,12 @@
+diff --git a/src/render/page.cpp b/src/render/page.cpp
+--- a/src/render/page.cpp
++++ b/src/render/page.cpp
+@@ -3742,7 +3742,7 @@ litehtml::element::ptr View::make_element(lxb_dom_node_t *c, bool in_pre) {
+         } else if (tag == "img" && attrs.count("src") == 0 && attrs.count("srcset") != 0) {
+             // The first candidate of srcset when there is no src.
+             std::string first = attrs["srcset"];
+-            first = first.substr(first.find_first_not_of(" \t\n"));
++            first.erase(0, first.find_first_not_of(" \t\n"));  // all of it when there is nothing in it
+             attrs["src"] = first.substr(0, first.find_first_of(" \t\n,"));
+         }
+         if (tag == "ol" && attrs.count("type")) {  // type="a" and "A" differ, which selectors do not tell
