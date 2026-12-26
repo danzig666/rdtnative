@@ -33,6 +33,7 @@ mod seen;
 #[cfg(any(windows, feature = "sim"))]
 mod sim;
 mod store;
+mod sync;
 mod tallpic;
 mod ui;
 mod update;
@@ -316,7 +317,7 @@ fn main() {
                     sdl::SDL_APP_WILLENTERBACKGROUND | sdl::SDL_APP_DIDENTERBACKGROUND => {
                         if foreground {
                             log("lifecycle: background");
-                            rig.flush();
+                            rig.on_background();
                         }
                         foreground = false;
                         FOREGROUND.store(false, std::sync::atomic::Ordering::Relaxed);

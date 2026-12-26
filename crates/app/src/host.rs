@@ -39,6 +39,10 @@ pub enum Typing {
     SignInCode,
     /// The subreddit the idle screen shows.
     IdleSub,
+    /// The number or link of a device to share the favourites with.
+    SyncCode,
+    /// The server where devices meet for that.
+    SyncServer,
 }
 
 /// The pop-up menus.
@@ -88,6 +92,8 @@ pub enum Confirm {
     ClearRead,
     /// Save API settings with a new client ID: every account is signed out.
     NewClientId,
+    /// Stop sharing the favourites with other devices.
+    SyncLeave,
 }
 
 /// What a navigation entry shows.
@@ -127,6 +133,8 @@ pub enum RdArg {
     PostComments { id: String },
     /// Settings › Accounts: the accounts on this TV.
     Accounts,
+    /// Settings › Favourites on other devices.
+    Sync,
     /// One inbox message in full (by fullname).
     Message(String),
     /// A subreddit's info page: numbers, rules, sidebar. `from_feed`: opened from that
@@ -167,6 +175,7 @@ impl ScreenArg for RdArg {
             RdArg::PostComments { .. } => 30,
             RdArg::Accounts => 45,
             RdArg::Message(_) => 46,
+            RdArg::Sync => 49,
             RdArg::SubInfo { .. } => 40,
             RdArg::Profile(_) => 41,
             RdArg::CustomFeeds => 42,
@@ -286,6 +295,16 @@ pub enum RdFx {
     OpenShare(String),
     /// Put the post hidden last back (Yellow, while its toast offers it).
     UndoHide,
+    /// The page of the shared favourites is open: it hears of news.
+    SyncShown,
+    /// Show a number for another device, and wait for it.
+    SyncStart,
+    /// The user saw the same number on both. `true` adds this TV's favourites to the shared ones.
+    SyncConfirm(bool),
+    SyncDecline,
+    SyncUseRestored,
+    SyncStop,
+    SyncDisconnect,
 }
 
 /// How long Yellow can undo a hide.
@@ -380,6 +399,7 @@ impl Mounter<RdHost> for Mount {
                     Typing::ImgurId => cx.views.store.prefs.imgur_client_id.clone().unwrap_or_default(),
                     Typing::Reply { parent, .. } => cx.views.store.draft_for(parent).unwrap_or_default().to_string(),
                     Typing::IdleSub => cx.views.store.prefs.idle_sub.clone().unwrap_or_default(),
+                    Typing::SyncServer => cx.views.store.prefs.sync_server.clone().unwrap_or_default(),
                     _ => String::new(),
                 };
                 Box::new(keyboard::KeyboardScreen::new(entry, t.clone(), &current, cx))
@@ -391,6 +411,7 @@ impl Mounter<RdHost> for Mount {
             RdArg::Play { url, title, looping } => Box::new(player::PlayerScreen::new(entry, url.clone(), title.clone(), *looping)),
             RdArg::PostComments { id } => Box::new(post::PostScreen::new(entry, id.clone(), None).to_comments()),
             RdArg::Accounts => Box::new(settings::SettingsScreen::accounts(entry)),
+            RdArg::Sync => Box::new(sync::SyncScreen::new(entry)),
             RdArg::Message(name) => Box::new(subs::MessageScreen::new(entry, name.clone())),
             RdArg::SubInfo { sub, from_feed } => Box::new(subinfo::SubInfoScreen::new(entry, sub.clone(), *from_feed)),
             RdArg::Profile(name) => Box::new(profile::ProfileScreen::new(entry, name.clone())),
@@ -476,13 +497,21 @@ pub struct AppRig {
     me_busy: bool,
     unread_known: bool,
     unread_gen: u32,
+    /// The favourites on other devices.
+    sync: crate::sync::Sync,
+    /// An edit that could not be stored, for the next frame's toast.
+    sync_error: Option<String>,
 }
 
 impl AppRig {
     pub fn new() -> Self {
+        let mut store = Store::new();
+        let sync = crate::sync::Sync::at_start(&mut store.prefs);
         let mut rig = AppRig {
             mounter: Mount::default(),
-            store: Store::new(),
+            store,
+            sync,
+            sync_error: None,
             now_ms: 0,
             measure: plx_gfx::text::TtfMeasure,
             next_req: 0,
@@ -541,8 +570,15 @@ impl AppRig {
     pub fn on_foreground(&mut self) {
         self.store.resume_gen = self.store.resume_gen.wrapping_add(1);
         self.refresh_me();
+        self.sync.set_visible(true);
         self.store.bump();
         plx_machine::present::wake_from_worker();
+    }
+
+    /// Another app is on screen: nothing waits for news of the shared favourites.
+    pub fn on_background(&mut self) {
+        self.sync.set_visible(false);
+        self.flush();
     }
 
     /// Writes what is kept on a timer now (the read posts, the visits for the new comments): the
@@ -657,6 +693,7 @@ impl AppRig {
         self.poll_phone();
         self.poll_signin_phone();
         self.poll_type_phone();
+        self.poll_sync();
         if self.player.active() {
             self.player.tick();
             let notice = self.player.status.lock().unwrap().notice.take();
@@ -703,6 +740,23 @@ impl AppRig {
             }
         }
         out
+    }
+
+    fn poll_sync(&mut self) {
+        if let Some(e) = self.sync_error.take() {
+            self.store.toast(format!("{} {e}", crate::i18n::tr("The favourites could not be saved:")), self.now_ms);
+        }
+        let before = self.store.prefs.favorites.clone();
+        let Some(view) = self.sync.poll(&mut self.store.prefs) else { return };
+        self.store.sync = view;
+        if self.store.prefs.favorites != before {
+            // The side menu and the feeds show stars.
+            for f in self.store.feeds.values_mut() {
+                f.gen = f.gen.wrapping_add(1);
+            }
+        }
+        self.store.bump();
+        self.notify_all();
     }
 
     fn take(&mut self, w: Work) {
@@ -2138,6 +2192,12 @@ impl AppRig {
             Typing::FindSub if !text.is_empty() => self.search_subs(from, text),
             Typing::Reply { parent, post } if !text.is_empty() => self.reply(from, parent, post, text),
             Typing::SignInCode if !text.is_empty() => self.signin_code(&text),
+            Typing::SyncServer => self.sync.set_server(&mut self.store.prefs, &text),
+            Typing::SyncCode => {
+                if let Some(c) = self.sync.connecting() {
+                    c.enter(&text);
+                }
+            }
             Typing::IdleSub => {
                 let sub = text.trim_start_matches("/r/").trim_start_matches("r/");
                 self.store.prefs.idle_sub = (!sub.is_empty()).then(|| sub.to_string());
@@ -2645,12 +2705,41 @@ impl Rig<RdHost> for AppRig {
                 }
             }
             RdFx::EditPrefs(f, arg) => {
+                let before = self.store.prefs.favorites.clone();
                 f(&mut self.store.prefs, &arg);
+                if self.store.prefs.favorites != before {
+                    if let Err(e) = self.sync.edited(&before, &self.store.prefs.favorites) {
+                        self.store.prefs.favorites = before;
+                        self.sync_error = Some(e);
+                    }
+                }
                 store::store_prefs(&self.store.prefs);
                 for fd in self.store.feeds.values_mut() {
                     fd.gen = fd.gen.wrapping_add(1);
                 }
                 self.store.bump();
+            }
+            RdFx::SyncShown => self.listen(from),
+            RdFx::SyncStart => self.sync.start(&mut self.store.prefs),
+            RdFx::SyncStop => self.sync.stop(),
+            RdFx::SyncDisconnect => {
+                self.listen(from);
+                self.sync.disconnect();
+            }
+            RdFx::SyncConfirm(merge) => {
+                if let Some(c) = self.sync.connecting() {
+                    c.confirm(merge);
+                }
+            }
+            RdFx::SyncDecline => {
+                if let Some(c) = self.sync.connecting() {
+                    c.decline();
+                }
+            }
+            RdFx::SyncUseRestored => {
+                if let Some(c) = self.sync.connecting() {
+                    c.accept_restored();
+                }
             }
             RdFx::VisitSub(sub) => {
                 if self.store.prefs.remember_sub(&sub) {

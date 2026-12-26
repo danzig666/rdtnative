@@ -13,5 +13,6 @@ pub mod signin;
 pub mod subinfo;
 pub mod slideshow;
 pub mod subs;
+pub mod sync;
 pub mod viewer;
 pub mod web;

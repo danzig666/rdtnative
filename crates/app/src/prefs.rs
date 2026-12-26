@@ -376,6 +376,12 @@ pub struct Prefs {
     /// "mine" or "r/<name>"), for the start page "Last feed".
     #[serde(default)]
     pub last_feed: Option<String>,
+    /// The Kybisis server where devices meet to share the favourites (`sync.rs`).
+    #[serde(default)]
+    pub sync_server: Option<String>,
+    /// The favourites are in `sync.db`, which counts from then on.
+    #[serde(default)]
+    pub sync_ready: bool,
 }
 
 impl Prefs {

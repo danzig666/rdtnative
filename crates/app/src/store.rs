@@ -572,6 +572,8 @@ pub struct Store {
     pub hidden: Option<HiddenPost>,
     /// Reddit refused the sign-in: Sign in opens once the user is on a page they browse.
     pub signin_lost: bool,
+    /// The favourites on other devices.
+    pub sync: crate::sync::View,
 }
 
 impl Store {
@@ -622,6 +624,7 @@ impl Store {
             next_new: Default::default(),
             hidden: None,
             signin_lost: false,
+            sync: Default::default(),
         }
     }
 
