@@ -1,23 +1,23 @@
-//! The favourite subreddits, shared with the user's other devices through Kybisis
+//! The app's data, shared with the user's other devices through Kybisis
 //! (<https://github.com/danzig666/kybisis>): end-to-end encrypted, through a server that the user
 //! names. Nothing of it runs until the user connects a device in Settings.
 //!
-//! The screens keep reading `Prefs::favorites`. While the sharing is on, that list mirrors the
-//! records in `sync.db`: an edit goes there first, and what arrives from elsewhere comes back.
+//! The screens keep reading the app's own data. While the sharing is on, that mirrors the records
+//! in `sync.db`: once per frame, what the user changed goes there, and what arrived from elsewhere
+//! comes back. `shared.rs` has the form of the records.
 
 use crate::prefs::Prefs;
-use crate::store;
-use kybisis_client::{App, Connecting, DeviceInfo, Error, Options, Reason, State, Status, Step, Transport, Trouble, Value};
-use std::collections::BTreeMap;
+use crate::shared::{self, News, Then};
+use crate::store::{self, Store};
+use kybisis_client::{App, Connecting, Content, DeviceInfo, Error, Options, Reason, State, Status, Step, Transport, Trouble};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
+use rd_core::session::Saved;
 use std::time::Duration;
 
 /// Never changes: devices only connect to others with the same one.
 const APP: &str = "io.github.danzig666.rdtnative";
-const FAVORITES: &str = "favorites";
-/// A record's one field: the name as Reddit writes it. Its ID is the name in lower case.
-const NAME: &str = "name";
 /// Longer than the server takes to answer a request that waits for news.
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// Closing waits for a request that is on its way.
@@ -102,6 +102,16 @@ pub struct Sync {
     connecting: Option<Connecting>,
     seen: u64,
     broken: Option<String>,
+    /// The app's data when it was last the same as `had`.
+    then: Then,
+    had: Option<Arc<Content>>,
+    days: shared::Days,
+    /// Posts that were opened lately. They go into the records when the app saves its own lists.
+    pub opened: shared::Opened,
+    /// What this TV has and the others lack was added since it is connected.
+    filled: bool,
+    /// The user wants what the others have instead of the lists on this TV.
+    replaces: bool,
     /// What a request that ran on another thread ended with.
     failed: Arc<Mutex<Option<String>>>,
 }
@@ -112,41 +122,127 @@ fn path() -> PathBuf {
 
 impl Sync {
     /// At the start of the app: only if the user has used it before.
-    pub fn at_start(prefs: &mut Prefs) -> Sync {
+    pub fn at_start(store: &mut Store) -> Sync {
         let mut sync = Sync::default();
         if path().exists() {
-            sync.open(prefs);
+            sync.open(store);
         }
         sync
     }
 
-    fn open(&mut self, prefs: &mut Prefs) {
+    fn open(&mut self, store: &mut Store) {
         // Also for a copy that another thread still has.
         if let Some(old) = self.app.take() {
             old.close();
         }
         let net = Net::new().map(|n| Arc::new(n) as Arc<dyn Transport>);
-        let opened = open(path(), prefs, net, store::store_prefs, plx_machine::present::wake_from_worker);
+        let opened = open(path(), store, net, store::store_prefs, plx_machine::present::wake_from_worker);
         // The list on the TV stays as it is when this fails.
         self.broken = opened.as_ref().err().map(|e| e.to_string());
         if let Some(e) = &self.broken {
             crate::log(&format!("sync: {e}"));
         }
         self.app = opened.ok();
+        // From here on the records count.
+        self.then = Then::of(&store.mine());
+        self.had = None;
+        self.days = Default::default();
+        self.filled = false;
         self.seen = u64::MAX;
     }
 
-    /// Once per frame. Returns what the screens show if something is new.
-    pub fn poll(&mut self, prefs: &mut Prefs) -> Option<View> {
+    /// Once per frame. Returns what the screens show if something is new, and what other devices
+    /// changed. An error is about an edit on this TV that could not be stored, and does not count.
+    pub fn poll(&mut self, store: &mut Store) -> (Option<View>, News, Option<String>) {
+        let mut error = None;
+        if let Some(app) = self.app.clone().filter(|_| store::EDITED.swap(false, Relaxed)) {
+            if let Err(e) = self.put(&app, store) {
+                error = Some(e.to_string());
+                self.seen = u64::MAX;
+            }
+        }
+        let mut news = News::default();
+        let view = self.look(store, &mut news, &mut error);
+        (view, news, error)
+    }
+
+    fn put(&mut self, app: &App, store: &mut Store) -> Result<(), Error> {
+        let now_ms = now_ms();
+        // Before the first look, nothing of this TV is newer than the records.
+        let Some(had) = self.had.clone() else { return Ok(()) };
+        let mut mine = store.mine();
+        let is_new = shared::put(app, &self.then, &mut mine, |c| had.collection(c), now_ms)?;
+        self.then = Then::of(&mine);
+        if is_new {
+            store::store_prefs(&store.prefs);
+            store::EDITED.store(false, Relaxed);
+        }
+        Ok(())
+    }
+
+    /// Stores the posts that were opened lately.
+    pub fn put_opened(&mut self) {
+        match &self.app {
+            Some(app) => {
+                if let Err(e) = self.opened.put(app) {
+                    crate::log(&format!("sync: {e}"));
+                }
+            }
+            None => self.opened = Default::default(),
+        }
+    }
+
+    fn take(&mut self, app: &App, store: &mut Store) -> Result<News, Error> {
+        let status = app.status();
+        let content = app.content();
+        let mut news = shared::take(app, &mut store.mine(), self.replaces)?;
+        if !status.is_connected {
+            self.filled = false;
+        } else if !self.filled && status.state == State::Current && self.connecting.as_ref().is_none_or(|c| matches!(c.step(), Step::Done { .. })) {
+            // Everything has been read. The order matters: what is there already wins.
+            self.replaces = false;
+            shared::fill(app, &mut store.mine())?;
+            self.filled = true;
+            news.prefs = true;
+        }
+        self.put_opened();
+        let (read, seen) = shared::take_posts(app, &mut self.days, &mut store.read, &mut store.seen)?;
+        if read {
+            store::store_read(&store.read);
+        }
+        if seen {
+            crate::seen::save(&store.seen);
+        }
+        news.posts = read || seen;
+        self.had = Some(content);
+        self.then = Then::of(&store.mine());
+        Ok(news)
+    }
+
+    fn look(&mut self, store: &mut Store, news: &mut News, error: &mut Option<String>) -> Option<View> {
         let version = self.app.as_ref().map_or(0, App::version);
         if version == self.seen {
             return None;
         }
         self.seen = version;
-        if let Some(app) = &self.app {
-            if take(app, prefs) {
-                store::store_prefs(prefs);
+        if let Some(app) = self.app.clone() {
+            match self.take(&app, store) {
+                Ok(n) => *news = n,
+                Err(e) => *error = Some(e.to_string()),
             }
+            if news.prefs {
+                store::store_prefs(&store.prefs);
+            }
+            if news.accounts {
+                crate::accounts::store(&store.accounts);
+            }
+            if let Some(s) = store.saved.as_ref().filter(|_| news.identity) {
+                if let Err(e) = store::store_saved(s) {
+                    crate::log(&format!("api: save failed: {e}"));
+                }
+            }
+            // That was not the user.
+            store::EDITED.store(false, Relaxed);
         }
         Some(View {
             status: self.app.as_ref().map(App::status),
@@ -156,10 +252,25 @@ impl Sync {
         })
     }
 
-    /// The user edited the list on this TV. If this fails, the edit does not count.
-    pub fn edited(&self, before: &[String], after: &[String]) -> Result<(), String> {
-        let Some(app) = &self.app else { return Ok(()) };
-        write(app, before, after).map_err(|e| e.to_string())
+    /// The user signed out of `account`, or Reddit refused it (`only_this`).
+    pub fn signed_out(&self, prefs: &mut Prefs, account: &Saved, only_this: bool) {
+        let Some(app) = &self.app else { return };
+        if let Err(e) = shared::delete_account(app, prefs, account, only_this) {
+            crate::log(&format!("sync: {e}"));
+        }
+        store::store_prefs(prefs);
+    }
+
+    /// The login that another device has for the same account, if Reddit refuses this one.
+    pub fn newer_token(&self, account: &Saved) -> Option<String> {
+        shared::newer_token(self.app.as_ref()?, account)
+    }
+
+    pub fn clear_read(&mut self) {
+        self.opened.forget_read();
+        if let Some(Err(e)) = self.app.as_ref().map(shared::clear_read) {
+            crate::log(&format!("sync: {e}"));
+        }
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -169,19 +280,20 @@ impl Sync {
     }
 
     /// Another server to meet at, or none.
-    pub fn set_server(&mut self, prefs: &mut Prefs, server: &str) {
-        prefs.sync_server = address(server);
-        store::store_prefs(prefs);
+    pub fn set_server(&mut self, store: &mut Store, server: &str) {
+        store.prefs.sync_server = address(server);
+        store::store_prefs(&store.prefs);
         if self.app.is_some() {
             self.stop();
-            self.open(prefs);
+            self.open(store);
         }
     }
 
-    pub fn start(&mut self, prefs: &mut Prefs) {
+    pub fn start(&mut self, store: &mut Store) {
         if self.app.is_none() {
-            self.open(prefs);
+            self.open(store);
         }
+        self.replaces = false;
         if let Some(app) = &self.app {
             let connecting = app.connect();
             connecting.start(false);
@@ -196,11 +308,24 @@ impl Sync {
         self.seen = u64::MAX;
     }
 
+    /// The user saw the same number on both. Without `merge`, the lists of the others replace
+    /// those on this TV.
+    pub fn confirm(&mut self, prefs: &mut Prefs, merge: bool) {
+        let Some(c) = &self.connecting else { return };
+        self.replaces = !merge;
+        if !merge {
+            // They are about to be missing without anybody having signed out.
+            prefs.sync_accounts.clear();
+            store::store_prefs(prefs);
+        }
+        c.confirm(merge);
+    }
+
     pub fn connecting(&self) -> Option<&Connecting> {
         self.connecting.as_ref()
     }
 
-    /// Forgets the other devices. The favourites stay.
+    /// Forgets the other devices. The data stays.
     pub fn disconnect(&mut self) {
         self.stop();
         self.later(App::disconnect);
@@ -236,11 +361,17 @@ impl Sync {
     }
 }
 
-/// Opens the local copy. The favourites that are on the TV already go into it once.
-fn open(path: PathBuf, prefs: &mut Prefs, net: Option<Arc<dyn Transport>>, save: fn(&Prefs), changed: impl Fn() + Send + std::marker::Sync + 'static) -> Result<App, Error> {
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+/// Opens the local copy. The lists that are on the TV already go into it once.
+fn open(path: PathBuf, store: &mut Store, net: Option<Arc<dyn Transport>>, save: fn(&Prefs), changed: impl Fn() + Send + std::marker::Sync + 'static) -> Result<App, Error> {
     // `sync_ready` is about this file. Without it an empty file would empty the list.
-    if !path.exists() && prefs.sync_ready {
-        prefs.sync_ready = false;
+    let prefs = &mut store.prefs;
+    if !path.exists() && (prefs.sync_ready || prefs.sync_lists) {
+        (prefs.sync_ready, prefs.sync_lists) = (false, false);
+        prefs.sync_accounts.clear();
         save(prefs);
     }
     let mut options = Options::new(path, APP);
@@ -249,9 +380,10 @@ fn open(path: PathBuf, prefs: &mut Prefs, net: Option<Arc<dyn Transport>>, save:
     options.is_shared = true;
     options.transport = Some(net.ok_or_else(|| Error::Local("no network stack".into()))?);
     let app = App::open(options, changed)?;
-    if !prefs.sync_ready {
-        write(&app, &[], &prefs.favorites)?;
-        prefs.sync_ready = true;
+    if !prefs.sync_ready || !prefs.sync_lists {
+        shared::seed_lists(&app, prefs, prefs.sync_ready, now_ms())?;
+        shared::seed_posts(&app, &store.read, &store.seen)?;
+        (prefs.sync_ready, prefs.sync_lists) = (true, true);
         save(prefs);
     }
     Ok(app)
@@ -264,42 +396,6 @@ fn device_name() -> String {
     }
     let model = plx_platform::tv::device::device().model.trim();
     if model.is_empty() { "LG TV".into() } else { format!("LG TV {model}") }
-}
-
-/// Names that Reddit can have. Others stay on this TV, and are not taken from elsewhere: they end
-/// up in addresses.
-fn is_name(s: &str) -> bool {
-    (1..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
-fn write(app: &App, before: &[String], after: &[String]) -> Result<(), Error> {
-    let has = |list: &[String], name: &str| list.iter().any(|f| f.eq_ignore_ascii_case(name));
-    let here = app.list(FAVORITES);
-    app.batch(|batch| {
-        for name in after.iter().filter(|n| is_name(n) && !has(before, n)) {
-            batch.put(FAVORITES, &name.to_ascii_lowercase(), BTreeMap::from([(NAME.to_owned(), Value::text(name.as_str()))]));
-        }
-        for id in before.iter().filter(|n| !has(after, n)).map(|n| n.to_ascii_lowercase()) {
-            if here.contains_key(&id) {
-                batch.delete(FAVORITES, &id);
-            }
-        }
-    })
-}
-
-/// Makes the TV's list what the records say. Returns whether that changed it.
-fn take(app: &App, prefs: &mut Prefs) -> bool {
-    let items = app.list(FAVORITES);
-    let named = items.iter().filter(|(id, _)| is_name(id) && !id.bytes().any(|b| b.is_ascii_uppercase())).map(|(id, item)| match item.fields.get(NAME) {
-        Some(Value::Text(name)) if name.eq_ignore_ascii_case(id) => name.clone(),
-        _ => id.clone(),
-    });
-    let mut list: Vec<String> = named.collect();
-    list.extend(prefs.favorites.iter().filter(|f| !is_name(f)).cloned());
-    list.sort_by_key(|s| s.to_ascii_lowercase());
-    let changed = list != prefs.favorites;
-    prefs.favorites = list;
-    changed
 }
 
 /// A server's address as someone types it: `https://` may be left out.
@@ -353,7 +449,7 @@ pub fn trouble_text(trouble: Trouble) -> &'static str {
         Trouble::Offline => "The server cannot be reached",
         Trouble::NotAdmin => "This TV may not add devices. Use the device that manages the others",
         Trouble::NoVault => "This server needs a setup link first. Whoever runs it can make one",
-        Trouble::TwoVaults => "Both devices already share favourites with others. Disconnect one of them first",
+        Trouble::TwoVaults => "Both devices already share data with others. Disconnect one of them first",
         Trouble::SameVault => "These devices are connected already",
         Trouble::SetupRefused => "The setup link was used already or is too old",
         Trouble::TooMany => "The server allows no more new users for now. Try again later",
@@ -372,14 +468,15 @@ mod tests {
         }
     }
 
-    fn opened(path: &std::path::Path, prefs: &mut Prefs) -> App {
-        open(path.to_owned(), prefs, Some(Arc::new(NoNet)), |_| {}, || {}).unwrap()
+    fn opened(path: &std::path::Path, store: &mut Store) -> App {
+        open(path.to_owned(), store, Some(Arc::new(NoNet)), |_| {}, || {}).unwrap()
     }
 
-    fn prefs(names: &[&str]) -> Prefs {
-        let mut p = Prefs::default();
-        p.favorites = names.iter().map(|s| s.to_string()).collect();
-        p
+    fn store(names: &[&str]) -> Store {
+        let mut s = Store::new();
+        (s.prefs, s.saved, s.accounts) = Default::default();
+        s.prefs.favorites = names.iter().map(|s| s.to_string()).collect();
+        s
     }
 
     fn dir(name: &str) -> PathBuf {
@@ -393,48 +490,60 @@ mod tests {
     fn what_is_here_goes_in_once_and_deletions_stay() {
         let d = dir("once");
         let file = d.join("sync.db");
-        let mut p = prefs(&["AskReddit", "pics"]);
-        let app = opened(&file, &mut p);
-        assert!(p.sync_ready);
-        assert!(!take(&app, &mut p));
+        let mut s = store(&["AskReddit", "pics"]);
+        s.prefs.filter_words = vec!["spoiler".into()];
+        let take = |app: &App, s: &mut Store| shared::take(app, &mut s.mine(), false).unwrap().prefs;
+        let app = opened(&file, &mut s);
+        assert!(s.prefs.sync_ready && s.prefs.sync_lists);
+        assert!(!take(&app, &mut s));
         // Another device removes one: a restart does not bring it back.
-        app.delete(FAVORITES, "pics").unwrap();
-        assert!(take(&app, &mut p));
-        assert_eq!(p.favorites, ["AskReddit"]);
+        app.delete(shared::FAVORITES, "pics").unwrap();
+        assert!(take(&app, &mut s));
+        assert_eq!(s.prefs.favorites, ["AskReddit"]);
         app.close();
-        p.favorites = vec!["AskReddit".into(), "pics".into()];
-        let app = opened(&file, &mut p);
-        assert!(take(&app, &mut p));
-        assert_eq!(p.favorites, ["AskReddit"]);
+        s.prefs.favorites = vec!["AskReddit".into(), "pics".into()];
+        let app = opened(&file, &mut s);
+        assert!(take(&app, &mut s));
+        assert_eq!(s.prefs.favorites, ["AskReddit"]);
         app.close();
-        // The file is gone: the list on the TV is what counts again, not an empty file.
+        // The file is gone: the lists on the TV are what counts again, not an empty file.
         for f in std::fs::read_dir(&d).unwrap() {
             std::fs::remove_file(f.unwrap().path()).unwrap();
         }
-        let app = opened(&file, &mut p);
-        assert!(!take(&app, &mut p));
-        assert_eq!(p.favorites, ["AskReddit"]);
+        let app = opened(&file, &mut s);
+        assert!(!take(&app, &mut s));
+        assert_eq!((s.prefs.favorites.len(), s.prefs.filter_words.len()), (1, 1));
         app.close();
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn edits_go_in_and_strange_names_stay_out() {
-        let d = dir("edits");
-        let mut p = prefs(&["pics", "user/x/m/y"]);
-        let app = opened(&d.join("sync.db"), &mut p);
-        let before = p.favorites.clone();
-        p.toggle_favorite("CATS");
-        p.toggle_favorite("PICS");
-        write(&app, &before, &p.favorites).unwrap();
-        assert_eq!(app.list(FAVORITES).keys().collect::<Vec<_>>(), ["cats"]);
-        let name = |s: &str| BTreeMap::from([(NAME.to_owned(), Value::text(s))]);
-        app.put(FAVORITES, "dogs", name("Dogs")).unwrap();
-        app.put(FAVORITES, "birds", name("../x?y")).unwrap();
-        app.put(FAVORITES, "../evil", name("evil")).unwrap();
-        app.put(FAVORITES, "CATS", name("cats")).unwrap();
-        assert!(take(&app, &mut p));
-        assert_eq!(p.favorites, ["birds", "CATS", "Dogs", "user/x/m/y"]);
+    fn an_update_from_favourites_only_loses_nothing() {
+        let d = dir("update");
+        let file = d.join("sync.db");
+        let mut s = store(&["pics"]);
+        opened(&file, &mut s).close();
+        s.prefs.sync_lists = false;
+        // Removed elsewhere while the older version ran: it must not come back.
+        let app = opened(&file, &mut s);
+        app.delete(shared::FAVORITES, "pics").unwrap();
+        app.close();
+        s.prefs.sync_lists = false;
+        s.prefs.filter_subs = vec!["cats".into()];
+        s.prefs.imgur_client_id = Some("abc123".into());
+        s.prefs.set("nsfw", "hide");
+        s.read.add("p1");
+        let login = Saved { client_id: "abcdefghijklmn".into(), username: Some("Bob".into()), refresh_token: Some("RT".into()), ..Default::default() };
+        (s.saved, s.accounts) = (Some(login.clone()), vec![login]);
+        let app = opened(&file, &mut s);
+        shared::take(&app, &mut s.mine(), false).unwrap();
+        shared::take_posts(&app, &mut Default::default(), &mut s.read, &mut s.seen).unwrap();
+        assert!(s.prefs.favorites.is_empty());
+        assert_eq!(s.prefs.filter_subs, ["cats"]);
+        assert_eq!((s.prefs.imgur_id(), s.prefs.get("nsfw")), ("abc123", "hide"));
+        assert!(s.read.contains("p1"));
+        assert_eq!(s.saved.unwrap().refresh_token.as_deref(), Some("RT"));
+        assert_eq!(s.accounts.len(), 1);
         app.close();
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -291,14 +291,17 @@ impl MenuScreen {
                 let tr = |s: &str| crate::i18n::tr(s).to_string();
                 let user = st.username().unwrap_or_default();
                 let (ask, go) = match c {
+                    Confirm::SignOut if st.sync.is_connected() => (tr("Sign out of u/{} on all your connected devices? Signing in again needs a phone or a computer.").replace("{}", user), "Sign out"),
                     Confirm::SignOut => (tr("Sign out of u/{}? Signing in again needs a phone or a computer.").replace("{}", user), "Sign out"),
+                    Confirm::Remove(name) if st.sync.is_connected() => (tr("Remove u/{} from all your connected devices? It is signed out with Reddit too.").replace("{}", name), "Remove"),
                     Confirm::Remove(name) => (tr("Remove u/{} from this TV? It is signed out with Reddit too.").replace("{}", name), "Remove"),
+                    Confirm::NewClientId if st.sync.is_connected() => (tr("Save a new client ID? It signs out every account on all your connected devices."), "Save and sign out"),
                     Confirm::ClearRead => (tr("Forget which posts you opened? They stop being dimmed or hidden, and \u{201c}Recently opened\u{201d} is emptied."), "Clear read history"),
                     Confirm::SyncLeave if st.sync.is_only_admin() => (
                         tr("Disconnect this TV? Only this TV can add or remove devices: the others go on without it, but no new one can join."),
                         "Disconnect",
                     ),
-                    Confirm::SyncLeave => (tr("Disconnect this TV? The favourites stay here and on the other devices, but are not shared any more."), "Disconnect"),
+                    Confirm::SyncLeave => (tr("Disconnect this TV? Your data and logins stay here and on the other devices, but are not shared any more."), "Disconnect"),
                     Confirm::NewClientId => (tr("Save a new client ID? It signs out every account on this TV."), "Save and sign out"),
                 };
                 title = ask;

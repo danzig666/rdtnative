@@ -71,11 +71,13 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   from a subreddit you choose. The TV's screensaver stays away while they play.
 - **Player:** speed (0.5×–2×), quality (Auto to 360p), loop and replay, and the remote's
   Play, Pause, Stop, fast-forward and rewind keys.
-- **Favourites on other devices** (test): shares the favourite subreddits between the TVs
-  that have rdtnative, through a [Kybisis](https://github.com/danzig666/kybisis) server of your own, end-to-end
-  encrypted (Settings › Favourites on other devices). Type the number that one device shows on the
-  other, and compare the second number on both. Off until you connect a device. A device that is
-  lost can't be removed from the TV yet, and the TV makes no recovery sheet.
+- **Sync with other devices** (test): shares the favourites, filters, searches, settings, read
+  posts, API settings and Reddit logins between the TVs that have rdtnative, through a
+  [Kybisis](https://github.com/danzig666/kybisis) server of your own, end-to-end encrypted (Settings ›
+  Sync with other devices). Type the number that one device shows on the other, and compare the
+  second number on both. Off until you connect a device. Signing out of an account does so on all of
+  them. A device that is lost can't be removed from the TV yet, and keeps its logins until you end
+  them in your Reddit account. The TV makes no recovery sheet.
 - **Places:** a subreddit's info page (members, rules, sidebar, join) and user profiles (karma,
   cake day, posts and comments).
 - **Signed in:** vote, save posts and comments, hide (with undo), join and leave subreddits,

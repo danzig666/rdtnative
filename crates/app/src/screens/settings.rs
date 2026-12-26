@@ -113,7 +113,7 @@ impl SettingsScreen {
                     "Favourite subreddits for the side menu; subreddits and words whose posts are hidden; search history.",
                 ));
                 v.push((
-                    Row::new("Favourites on other devices").icon(Icon::Repeat).value(st.sync.status.as_ref().map_or("Not connected", |s| crate::sync::state_text(s.state))),
+                    Row::new("Sync with other devices").icon(Icon::Repeat).value(st.sync.status.as_ref().map_or("Not connected", |s| crate::sync::state_text(s.state))),
                     Act::Sync,
                     "Shares your favourite subreddits with other TVs, phones and computers, encrypted, through a server you choose.",
                 ));

@@ -33,6 +33,7 @@ mod seen;
 #[cfg(any(windows, feature = "sim"))]
 mod sim;
 mod store;
+mod shared;
 mod sync;
 mod tallpic;
 mod ui;

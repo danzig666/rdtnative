@@ -39,7 +39,7 @@ pub enum Typing {
     SignInCode,
     /// The subreddit the idle screen shows.
     IdleSub,
-    /// The number or link of a device to share the favourites with.
+    /// The number or link of a device to share with.
     SyncCode,
     /// The server where devices meet for that.
     SyncServer,
@@ -92,7 +92,7 @@ pub enum Confirm {
     ClearRead,
     /// Save API settings with a new client ID: every account is signed out.
     NewClientId,
-    /// Stop sharing the favourites with other devices.
+    /// Stop sharing with other devices.
     SyncLeave,
 }
 
@@ -133,7 +133,7 @@ pub enum RdArg {
     PostComments { id: String },
     /// Settings › Accounts: the accounts on this TV.
     Accounts,
-    /// Settings › Favourites on other devices.
+    /// Settings › Sync with other devices.
     Sync,
     /// One inbox message in full (by fullname).
     Message(String),
@@ -295,11 +295,11 @@ pub enum RdFx {
     OpenShare(String),
     /// Put the post hidden last back (Yellow, while its toast offers it).
     UndoHide,
-    /// The page of the shared favourites is open: it hears of news.
+    /// The page of the sharing is open: it hears of news.
     SyncShown,
     /// Show a number for another device, and wait for it.
     SyncStart,
-    /// The user saw the same number on both. `true` adds this TV's favourites to the shared ones.
+    /// The user saw the same number on both. `true` adds this TV's lists to the shared ones.
     SyncConfirm(bool),
     SyncDecline,
     SyncUseRestored,
@@ -497,21 +497,18 @@ pub struct AppRig {
     me_busy: bool,
     unread_known: bool,
     unread_gen: u32,
-    /// The favourites on other devices.
+    /// The sharing with other devices.
     sync: crate::sync::Sync,
-    /// An edit that could not be stored, for the next frame's toast.
-    sync_error: Option<String>,
 }
 
 impl AppRig {
     pub fn new() -> Self {
         let mut store = Store::new();
-        let sync = crate::sync::Sync::at_start(&mut store.prefs);
+        let sync = crate::sync::Sync::at_start(&mut store);
         let mut rig = AppRig {
             mounter: Mount::default(),
             store,
             sync,
-            sync_error: None,
             now_ms: 0,
             measure: plx_gfx::text::TtfMeasure,
             next_req: 0,
@@ -575,7 +572,7 @@ impl AppRig {
         plx_machine::present::wake_from_worker();
     }
 
-    /// Another app is on screen: nothing waits for news of the shared favourites.
+    /// Another app is on screen: nothing waits for news from other devices.
     pub fn on_background(&mut self) {
         self.sync.set_visible(false);
         self.flush();
@@ -593,11 +590,13 @@ impl AppRig {
             self.read_dirty = false;
             self.read_saved_ms = self.now_ms;
             store::store_read(&self.store.read);
+            self.sync.put_opened();
         }
         if self.seen_dirty {
             self.seen_dirty = false;
             self.seen_saved_ms = self.now_ms;
             crate::seen::save(&self.store.seen);
+            self.sync.put_opened();
         }
     }
 
@@ -715,11 +714,13 @@ impl AppRig {
             self.read_dirty = false;
             self.read_saved_ms = now_ms;
             store::store_read(&self.store.read);
+            self.sync.put_opened();
         }
         if self.seen_dirty && now_ms.wrapping_sub(self.seen_saved_ms) > 10_000 {
             self.seen_dirty = false;
             self.seen_saved_ms = now_ms;
             crate::seen::save(&self.store.seen);
+            self.sync.put_opened();
         }
         if self.session.as_ref().is_some_and(|s| s.take_auth_lost()) {
             self.sign_in_lost();
@@ -748,20 +749,29 @@ impl AppRig {
     }
 
     fn poll_sync(&mut self) {
-        if let Some(e) = self.sync_error.take() {
-            self.store.toast(format!("{} {e}", crate::i18n::tr("The favourites could not be saved:")), self.now_ms);
-        }
         if let Some(e) = self.sync.take_failed() {
             self.store.toast(format!("{}: {e}", crate::i18n::tr("Something went wrong")), self.now_ms);
         }
-        let before = self.store.prefs.favorites.clone();
-        let Some(view) = self.sync.poll(&mut self.store.prefs) else { return };
+        let (view, news, error) = self.sync.poll(&mut self.store);
+        if let Some(e) = error {
+            self.store.toast(format!("{} {e}", crate::i18n::tr("This could not be saved:")), self.now_ms);
+        }
+        let Some(view) = view else { return };
         self.store.sync = view;
-        if self.store.prefs.favorites != before {
-            // The side menu and the feeds show stars.
+        if news.prefs {
+            self.apply_prefs();
+        }
+        if news.prefs || news.posts {
+            // The feeds show stars, and which posts were read.
             for f in self.store.feeds.values_mut() {
                 f.gen = f.gen.wrapping_add(1);
             }
+        }
+        if news.identity {
+            self.store.draft = store::Draft::from_saved(self.store.saved.as_ref());
+            // Votes and saves on the posts are the previous account's.
+            self.store.posts.clear();
+            self.account_changed();
         }
         self.store.bump();
         self.notify_all();
@@ -1376,6 +1386,7 @@ impl AppRig {
                         crate::accounts::upsert(&mut gone, old);
                     }
                     for a in &gone {
+                        self.sync.signed_out(&mut self.store.prefs, a, false);
                         revoke(a);
                     }
                     crate::accounts::store(&self.store.accounts);
@@ -2098,6 +2109,7 @@ impl AppRig {
             crate::accounts::remove(&mut self.store.accounts, name);
             crate::accounts::store(&self.store.accounts);
         }
+        self.sync.signed_out(&mut self.store.prefs, &saved, !tell_reddit);
         if tell_reddit {
             revoke(&saved);
         }
@@ -2110,6 +2122,19 @@ impl AppRig {
     /// browse (the frame loop waits for one: not over a video, nor in the background); while the
     /// app is hidden the TV says so at once.
     fn sign_in_lost(&mut self) {
+        // On another device the user may have signed in again already.
+        if let Some(mut s) = self.store.saved.clone() {
+            if let Some(token) = self.sync.newer_token(&s) {
+                crate::log("account: Reddit refused the sign-in; trying another device's");
+                (s.refresh_token, s.access_token, s.expires_at) = (Some(token), None, 0);
+                let _ = store::store_saved(&s);
+                crate::accounts::upsert(&mut self.store.accounts, s.clone());
+                crate::accounts::store(&self.store.accounts);
+                self.store.saved = Some(s);
+                self.account_changed();
+                return;
+            }
+        }
         crate::log("account: Reddit refused the sign-in; signing out");
         self.sign_out(false);
         self.store.signin_lost = true;
@@ -2150,6 +2175,7 @@ impl AppRig {
         }
         if let Some(a) = crate::accounts::remove(&mut self.store.accounts, name) {
             crate::accounts::store(&self.store.accounts);
+            self.sync.signed_out(&mut self.store.prefs, &a, false);
             revoke(&a);
             self.store.toast(crate::i18n::tr("Removed u/{}").replace("{}", name), self.now_ms);
         }
@@ -2200,7 +2226,7 @@ impl AppRig {
             Typing::FindSub if !text.is_empty() => self.search_subs(from, text),
             Typing::Reply { parent, post } if !text.is_empty() => self.reply(from, parent, post, text),
             Typing::SignInCode if !text.is_empty() => self.signin_code(&text),
-            Typing::SyncServer => self.sync.set_server(&mut self.store.prefs, &text),
+            Typing::SyncServer => self.sync.set_server(&mut self.store, &text),
             Typing::SyncCode => {
                 if let Some(c) = self.sync.connecting() {
                     c.enter(&text);
@@ -2554,12 +2580,7 @@ fn insert_reply(tree: &mut Vec<Node>, node: Node, whole: bool) -> bool {
 /// The saved account after the user saved `cfg`: a different client ID is a different app, so
 /// its tokens and device ID start over; otherwise only the redirect URI and user agent change.
 fn merge(old: Option<&Saved>, cfg: &ApiConfig) -> Saved {
-    match old {
-        Some(o) if o.client_id == cfg.client_id => {
-            Saved { redirect_uri: Some(cfg.redirect_uri.clone()), user_agent: cfg.user_agent.clone(), ..o.clone() }
-        }
-        _ => Saved::from_config(cfg),
-    }
+    cfg.merged(old)
 }
 
 impl Rig<RdHost> for AppRig {
@@ -2609,6 +2630,7 @@ impl Rig<RdHost> for AppRig {
             RdFx::PrefetchThread { id } => self.prefetch_thread(from, id),
             RdFx::MarkSeen { id, at, comments } => {
                 self.store.seen.visit(&id, crate::seen::Visit { at, comments });
+                self.sync.opened.visit(&id, crate::seen::Visit { at, comments });
                 self.seen_dirty = true;
                 if let Some(p) = self.store.posts.get_mut(&id) {
                     p.new_comments = 0;
@@ -2694,6 +2716,7 @@ impl Rig<RdHost> for AppRig {
             RdFx::MarkRead(id) => {
                 if self.store.read.add(&id) {
                     self.read_dirty = true;
+                    self.sync.opened.read(&id, crate::sync::now_ms() / 1000);
                 }
                 if let Some(p) = self.store.posts.get(&id) {
                     crate::history::save(&p.post);
@@ -2713,14 +2736,7 @@ impl Rig<RdHost> for AppRig {
                 }
             }
             RdFx::EditPrefs(f, arg) => {
-                let before = self.store.prefs.favorites.clone();
                 f(&mut self.store.prefs, &arg);
-                if self.store.prefs.favorites != before {
-                    if let Err(e) = self.sync.edited(&before, &self.store.prefs.favorites) {
-                        self.store.prefs.favorites = before;
-                        self.sync_error = Some(e);
-                    }
-                }
                 store::store_prefs(&self.store.prefs);
                 for fd in self.store.feeds.values_mut() {
                     fd.gen = fd.gen.wrapping_add(1);
@@ -2728,17 +2744,13 @@ impl Rig<RdHost> for AppRig {
                 self.store.bump();
             }
             RdFx::SyncShown => self.listen(from),
-            RdFx::SyncStart => self.sync.start(&mut self.store.prefs),
+            RdFx::SyncStart => self.sync.start(&mut self.store),
             RdFx::SyncStop => self.sync.stop(),
             RdFx::SyncDisconnect => {
                 self.listen(from);
                 self.sync.disconnect();
             }
-            RdFx::SyncConfirm(merge) => {
-                if let Some(c) = self.sync.connecting() {
-                    c.confirm(merge);
-                }
-            }
+            RdFx::SyncConfirm(merge) => self.sync.confirm(&mut self.store.prefs, merge),
             RdFx::SyncDecline => {
                 if let Some(c) = self.sync.connecting() {
                     c.decline();
@@ -2835,6 +2847,7 @@ impl Rig<RdHost> for AppRig {
             RdFx::ClearReadHistory => {
                 self.store.read = Default::default();
                 store::store_read(&self.store.read);
+                self.sync.clear_read();
                 crate::history::clear();
                 self.store.feeds.retain(|k, _| k.feed != Feed::History);
                 self.store.toast("Read history cleared", now);

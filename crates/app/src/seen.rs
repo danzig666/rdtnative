@@ -21,7 +21,7 @@ pub struct SeenPosts {
     order: VecDeque<String>,
 }
 
-const SEEN_MAX: usize = 2000;
+pub const SEEN_MAX: usize = 2000;
 
 impl SeenPosts {
     pub fn get(&self, id: &str) -> Option<Visit> {
@@ -39,6 +39,11 @@ impl SeenPosts {
                 self.map.remove(&old);
             }
         }
+    }
+
+    /// The visits, oldest first.
+    pub fn all(&self) -> impl Iterator<Item = (&str, Visit)> {
+        self.order.iter().filter_map(|id| Some((id.as_str(), *self.map.get(id)?)))
     }
 
     /// Comments added to post `id` since the last visit (0 when it was never opened).

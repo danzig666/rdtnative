@@ -49,6 +49,7 @@ pub(crate) fn write_atomic(p: &std::path::Path, bytes: &[u8], private: bool) -> 
 
 /// Writes atomically and readable only by the app (it holds tokens).
 pub fn store_saved(s: &Saved) -> std::io::Result<()> {
+    edited();
     write_atomic(&account_path(), &serde_json::to_vec_pretty(s)?, true)
 }
 
@@ -57,11 +58,19 @@ pub fn write_private(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     write_atomic(p, bytes, true)
 }
 
+/// Something that is shared with other devices was saved, so `sync.rs` looks what is new.
+pub static EDITED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn edited() {
+    EDITED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn load_prefs() -> Prefs {
     std::fs::read_to_string(data_file("prefs.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 pub fn store_prefs(p: &Prefs) {
+    edited();
     if let Ok(b) = serde_json::to_vec_pretty(p) {
         if let Err(e) = write_atomic(&data_file("prefs.json"), &b, false) {
             crate::log(&format!("prefs: save failed: {e}"));
@@ -572,11 +581,16 @@ pub struct Store {
     pub hidden: Option<HiddenPost>,
     /// Reddit refused the sign-in: Sign in opens once the user is on a page they browse.
     pub signin_lost: bool,
-    /// The favourites on other devices.
+    /// The sharing with other devices.
     pub sync: crate::sync::View,
 }
 
 impl Store {
+    /// What is shared with other devices.
+    pub fn mine(&mut self) -> crate::shared::Mine<'_> {
+        crate::shared::Mine { prefs: &mut self.prefs, saved: &mut self.saved, accounts: &mut self.accounts }
+    }
+
     pub fn new() -> Store {
         let saved = load_saved();
         let accounts = crate::accounts::load(saved.as_ref());

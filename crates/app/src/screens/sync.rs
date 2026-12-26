@@ -1,4 +1,4 @@
-//! Settings › Favourites on other devices: connects this TV with others through Kybisis
+//! Settings › Sync with other devices: connects this TV with others through Kybisis
 //! (`crate::sync`), step by step, and shows how the sharing goes. The left side says what to do;
 //! the rows on the right do it. Rows that change something are never first: a step can come while
 //! the user presses OK.
@@ -28,7 +28,7 @@ enum Act {
     Code,
     Cancel,
     Close,
-    /// The numbers are the same. `true`: add this TV's favourites to the shared ones.
+    /// The numbers are the same. `true`: add this TV's lists to the shared ones.
     Same(bool),
     Different,
     UseRestored,
@@ -109,9 +109,9 @@ impl SyncScreen {
                 Act::Code => Row::new("Type the other device's number").icon(Icon::Key),
                 Act::Cancel => Row::new("Cancel"),
                 Act::Close => Row::new("Done"),
-                Act::Same(true) if two_ways => Row::new("Same number: add my favourites").icon(Icon::Check),
+                Act::Same(true) if two_ways => Row::new("Same number: add my lists").icon(Icon::Check),
                 Act::Same(true) => Row::new("Same number: connect").icon(Icon::Check),
-                Act::Same(false) => Row::new("Same number: replace my favourites").icon(Icon::Check),
+                Act::Same(false) => Row::new("Same number: replace my lists").icon(Icon::Check),
                 Act::Different => Row::new("Not the same number"),
                 Act::UseRestored => Row::new("Go on with this server").icon(Icon::Check),
                 Act::Disconnect => Row::new("Disconnect this TV").icon(Icon::Leave),
@@ -220,7 +220,7 @@ impl Screen<RdHost> for SyncScreen {
         let m = f.measure;
         let st = cx.views.store;
         let v = &st.sync;
-        ui::text(p, "Favourites on other devices", X, 60.0, ui::sz(48), ui::WHITE, ui::ALIGN_LEFT, true);
+        ui::text(p, "Sync with other devices", X, 60.0, ui::sz(48), ui::WHITE, ui::ALIGN_LEFT, true);
         let rows = Self::rows(cx);
         let list = self.list(cx);
         let focus = list.focused(cx, rows.len());
@@ -237,11 +237,11 @@ impl Screen<RdHost> for SyncScreen {
         match &v.step {
             None if v.is_removed() => {
                 let y = para(p, m, "This TV was removed", y, ls, ui::accent(), true, 2);
-                para(p, m, "The favourites stay here, but are no longer shared. To share them again, first choose “Disconnect this TV”, then connect it.", y + 16.0, ls, ui::WHITE, false, 4);
+                para(p, m, "Your data stays here, but is no longer shared. To share it again, first choose “Disconnect this TV”, then connect it.", y + 16.0, ls, ui::WHITE, false, 4);
             }
             None if v.is_connected() => {
                 let status = v.status.as_ref();
-                let mut y = para(p, m, "Your favourite subreddits are shared between these devices:", y, ls, ui::WHITE, true, 2) + 16.0;
+                let mut y = para(p, m, "Your settings, lists and Reddit logins are shared between these devices:", y, ls, ui::WHITE, true, 2) + 16.0;
                 for d in v.devices.iter().take(10) {
                     let mut line = d.name.clone();
                     if d.is_this {
@@ -255,7 +255,7 @@ impl Screen<RdHost> for SyncScreen {
                 }
                 if let Some(s) = status {
                     let state = if v.asks_restored() {
-                        "The server was restored from a backup. It may have older favourites than your other devices had."
+                        "The server was restored from a backup. It may have older data than your other devices had."
                     } else {
                         sync::state_text(s.state)
                     };
@@ -269,15 +269,15 @@ impl Screen<RdHost> for SyncScreen {
                 }
             }
             None => {
-                let y = para(p, m, "Share your favourite subreddits with other TVs, phones or computers. They are encrypted: the server that passes them on cannot read them.", y, ls, ui::WHITE, false, 5);
+                let y = para(p, m, "Share your favourites, settings, read posts, API key and Reddit logins with your other TVs. They are encrypted: the server that passes them on cannot read them.", y, ls, ui::WHITE, false, 5);
                 let y = para(p, m, "You need a Kybisis server: your own, or one of somebody you know. Enter its address once on each device.", y + 24.0, hs, ui::DIM, false, 4);
                 if let Some(e) = &v.broken {
-                    para(p, m, &format!("{} {e}", crate::i18n::tr("The shared favourites cannot be opened:")), y + 24.0, hs, bad, true, 4);
+                    para(p, m, &format!("{} {e}", crate::i18n::tr("The shared data cannot be opened:")), y + 24.0, hs, bad, true, 4);
                 }
             }
             Some(Connect::Opening) => waiting("Getting a number\u{2026}"),
             Some(Connect::Checking) => waiting("Looking for the other device\u{2026}"),
-            Some(Connect::Copying) => waiting("Copying the favourites\u{2026}"),
+            Some(Connect::Copying) => waiting("Copying your data\u{2026}"),
             Some(Connect::Code { code, trouble, is_created, .. }) => {
                 let mut y = y;
                 if let Some(t) = trouble {
@@ -306,9 +306,9 @@ impl Screen<RdHost> for SyncScreen {
                 let y = y + big as f32 * 1.7;
                 let y = para(p, m, "If it does, nobody else is listening. If it does not, do not connect.", y, hs, ui::DIM, false, 2);
                 let more = match (gives, as_admin) {
-                    (true, true) => "It will see your favourites, and can add and remove devices.",
-                    (true, false) => "It will see your favourites.",
-                    (false, _) => "This TV gets the favourites of the other device.",
+                    (true, true) => "It gets all your data and can use your Reddit logins. It can also add and remove devices.",
+                    (true, false) => "It gets all your data and can use your Reddit logins.",
+                    (false, _) => "This TV gets the data of the other device, and its settings count. It can then use the Reddit logins of both.",
                 };
                 para(p, m, more, y + 12.0, hs, ui::DIM, false, 2);
             }
@@ -319,10 +319,14 @@ impl Screen<RdHost> for SyncScreen {
             }
             Some(Connect::Done { .. }) => {
                 let y = para(p, m, "Connected.", y, ls, ui::accent(), true, 1);
-                para(p, m, &trf("Favourites on this TV: {}", &st.prefs.favorites.len().to_string()), y + 8.0, ls, ui::WHITE, false, 2);
+                let who = if st.accounts.is_empty() { None } else { Some(crate::accounts::names(st).join(", u/")) };
+                let y = para(p, m, &trf("Favourites on this TV: {}", &st.prefs.favorites.len().to_string()), y + 8.0, ls, ui::WHITE, false, 2);
+                if let Some(who) = who {
+                    para(p, m, &trf("Reddit accounts: u/{}", &who), y + 8.0, ls, ui::WHITE, false, 3);
+                }
             }
             Some(Connect::Restored) => {
-                para(p, m, "The server was restored from a backup. It may have older favourites than your other devices had.", y, ls, ui::WHITE, false, 4);
+                para(p, m, "The server was restored from a backup. It may have older data than your other devices had.", y, ls, ui::WHITE, false, 4);
             }
             Some(Connect::Failed { trouble, error }) => {
                 let y = para(p, m, sync::trouble_text(*trouble), y, ls, bad, true, 3);
