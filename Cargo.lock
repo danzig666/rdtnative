@@ -1411,7 +1411,7 @@ dependencies = [
 [[package]]
 name = "kybisis-client"
 version = "0.1.0"
-source = "git+https://github.com/danzig666/kybisis?rev=064e1ed7a224e7b707dafe535413c249bc0ee9ff#064e1ed7a224e7b707dafe535413c249bc0ee9ff"
+source = "git+https://github.com/danzig666/kybisis?rev=3430b4e74620e39249ba4b68a8cb3f55b2188b92#3430b4e74620e39249ba4b68a8cb3f55b2188b92"
 dependencies = [
  "getrandom 0.4.3",
  "http",
@@ -1423,7 +1423,7 @@ dependencies = [
 [[package]]
 name = "kybisis-core"
 version = "0.1.0"
-source = "git+https://github.com/danzig666/kybisis?rev=064e1ed7a224e7b707dafe535413c249bc0ee9ff#064e1ed7a224e7b707dafe535413c249bc0ee9ff"
+source = "git+https://github.com/danzig666/kybisis?rev=3430b4e74620e39249ba4b68a8cb3f55b2188b92#3430b4e74620e39249ba4b68a8cb3f55b2188b92"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",

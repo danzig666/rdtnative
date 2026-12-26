@@ -9,8 +9,6 @@ use crate::sync;
 use crate::ui::{self, icon::Kind as Icon, Row, VList};
 use kybisis_client::Step as Connect;
 use plx_machine::machine::{Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, Machine, NavOp, ScreenEvent};
-use plx_ui::frame::Budget;
-use plx_ui::qr::QrCode;
 use plx_ui::screen::{At, Dir, DrawFrame, Focusable, GroupSpec, Placed, RenderStrategy, Screen, Step};
 use plx_ui::{Painter, Rect};
 use std::borrow::Cow;
@@ -22,7 +20,6 @@ const ROWS: usize = 3;
 const X: f32 = 160.0;
 /// The left side.
 const W: f32 = 940.0;
-const QR: Rect = Rect::new(180.0, 590.0, 300.0, 300.0);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Act {
@@ -39,9 +36,12 @@ enum Act {
 }
 
 /// What the page offers now.
-fn acts(connected: bool, step: Option<&Connect>) -> &'static [Act] {
-    match step {
-        None if connected => &[Act::Close, Act::Connect, Act::Disconnect],
+fn acts(v: &sync::View) -> &'static [Act] {
+    match &v.step {
+        None if v.asks_restored() => &[Act::Close, Act::UseRestored, Act::Disconnect],
+        None if v.is_admin() => &[Act::Close, Act::Connect, Act::Disconnect],
+        // Only the device that manages the others can add one.
+        None if v.is_connected() => &[Act::Close, Act::Disconnect],
         None => &[Act::Connect, Act::Server],
         Some(Connect::Code { code: None, .. }) => &[Act::Cancel, Act::Code, Act::Server],
         Some(Connect::Code { .. }) => &[Act::Cancel, Act::Code],
@@ -56,8 +56,10 @@ fn acts(connected: bool, step: Option<&Connect>) -> &'static [Act] {
 
 /// Each step has rows of its own, so that the focus starts at the first one: on the same row it
 /// would sit on "Same number" for whoever has just typed the other device's.
-fn base(step: Option<&Connect>) -> u32 {
-    let n = match step {
+fn base(v: &sync::View) -> u32 {
+    let n = match &v.step {
+        None if v.asks_restored() => 10,
+        None if v.is_connected() => 11,
         None => 0,
         Some(Connect::Opening) => 1,
         Some(Connect::Code { .. }) => 2,
@@ -74,7 +76,6 @@ fn base(step: Option<&Connect>) -> u32 {
 
 pub struct SyncScreen {
     list: VList,
-    qr: Option<(String, QrCode)>,
     state: State,
 }
 
@@ -82,18 +83,16 @@ impl SyncScreen {
     pub fn new(entry: EntryId) -> Self {
         SyncScreen {
             list: VList { entry, group: G, base: BASE, rect: Rect::new(1180.0, 330.0, 640.0, ROWS as f32 * 80.0), row_h: 80.0, text_size: 28 },
-            qr: None,
             state: State("sync".into()),
         }
     }
 
     fn acts(cx: &Cx<'_, RdHost>) -> &'static [Act] {
-        let v = &cx.views.store.sync;
-        acts(v.is_connected(), v.step.as_ref())
+        acts(&cx.views.store.sync)
     }
 
     fn list(&self, cx: &Cx<'_, RdHost>) -> VList {
-        VList { base: base(cx.views.store.sync.step.as_ref()), text_size: ui::sz(26), ..self.list }
+        VList { base: base(&cx.views.store.sync), text_size: ui::sz(26), ..self.list }
     }
 
     fn rows(cx: &Cx<'_, RdHost>) -> Vec<Row> {
@@ -113,7 +112,7 @@ impl SyncScreen {
                 Act::Same(true) => Row::new("Same number: connect").icon(Icon::Check),
                 Act::Same(false) => Row::new("Same number: replace my favourites").icon(Icon::Check),
                 Act::Different => Row::new("Not the same number"),
-                Act::UseRestored => Row::new("Use what the server has").icon(Icon::Check),
+                Act::UseRestored => Row::new("Go on with this server").icon(Icon::Check),
                 Act::Disconnect => Row::new("Disconnect this TV").icon(Icon::Leave),
             })
             .collect()
@@ -213,13 +212,7 @@ impl Screen<RdHost> for SyncScreen {
     fn crumb(&self, _cx: &Cx<'_, RdHost>) -> Option<Cow<'_, str>> {
         None
     }
-    fn prepare(&mut self, _b: &mut Budget, cx: &Cx<'_, RdHost>) {
-        let link = match &cx.views.store.sync.step {
-            Some(Connect::Code { code: Some(c), .. }) => Some(c.link.as_str()),
-            _ => None,
-        };
-        super::signin::qr_for(&mut self.qr, link, QR);
-    }
+    fn prepare(&mut self, _b: &mut plx_ui::frame::Budget, _cx: &Cx<'_, RdHost>) {}
     fn draw(&mut self, f: &mut DrawFrame<'_, '_, RdHost>) {
         let p = f.painter;
         let cx = f.cx;
@@ -256,9 +249,17 @@ impl Screen<RdHost> for SyncScreen {
                     y += ls as f32 * 1.6;
                 }
                 if let Some(s) = status {
-                    y = para(p, m, sync::state_text(s.state), y + 24.0, ls, ui::accent(), true, 3);
+                    let state = if v.asks_restored() {
+                        "The server was restored from a backup. It may have older favourites than your other devices had."
+                    } else {
+                        sync::state_text(s.state)
+                    };
+                    y = para(p, m, state, y + 24.0, ls, ui::accent(), true, 3);
                     if s.pending > 0 {
-                        para(p, m, &trf("Changes the server does not have yet: {}", &s.pending.to_string()), y + 8.0, hs, ui::DIM, false, 2);
+                        y = para(p, m, &trf("Changes the server does not have yet: {}", &s.pending.to_string()), y + 8.0, hs, ui::DIM, false, 2);
+                    }
+                    if !s.is_admin {
+                        para(p, m, "To add a device, use the one that manages the others.", y + 8.0, hs, ui::DIM, false, 2);
                     }
                 }
             }
@@ -286,8 +287,7 @@ impl Screen<RdHost> for SyncScreen {
                         y += big as f32 * 1.5;
                         let left = c.until.saturating_duration_since(Instant::now()).as_secs();
                         y = para(p, m, &trf("A new number comes in {}.", &format!("{}:{:02}", left / 60, left % 60)), y, hs, ui::FAINT, false, 1);
-                        para(p, m, "Or scan this with a phone, or type the number that the other device shows.", y + 12.0, hs, ui::DIM, false, 2);
-                        super::signin::draw_qr(p, &self.qr, QR);
+                        para(p, m, "Or type the number that the other device shows.", y + 12.0, hs, ui::DIM, false, 2);
                         ui::animating();
                     }
                     None => {
@@ -336,23 +336,40 @@ impl Screen<RdHost> for SyncScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::View;
+    use kybisis_client::{State, Status};
+
+    fn at(step: Connect) -> View {
+        View { step: Some(step), ..Default::default() }
+    }
+
+    fn connected(is_admin: bool, state: State) -> View {
+        View { status: Some(Status { state, pending: 0, is_connected: true, is_admin, synced_ms: None, progress: None, error: None }), ..Default::default() }
+    }
 
     #[test]
     fn a_stray_ok_never_agrees() {
-        let ask = |gives, count| Connect::Confirm { value: "1".into(), other: "TV".into(), gives, makes: false, as_admin: false, count };
-        for step in [ask(true, 3), ask(false, 0), ask(false, 3), Connect::Restored] {
-            let acts = acts(false, Some(&step));
-            assert!(matches!(acts[0], Act::Different | Act::Cancel), "{acts:?}");
+        let ask = |gives, count| at(Connect::Confirm { value: "1".into(), other: "TV".into(), gives, makes: false, as_admin: false, count });
+        let before = [View::default(), at(Connect::Opening), at(Connect::Checking), at(Connect::Copying), connected(true, State::Current)];
+        for v in [ask(true, 3), ask(false, 0), ask(false, 3), at(Connect::Restored), connected(true, State::Restored)] {
+            let acts = acts(&v);
+            assert!(matches!(acts[0], Act::Different | Act::Cancel | Act::Close), "{acts:?}");
             assert!(acts.len() <= ROWS);
             // Whatever row had the focus before, it is not one of these.
-            for before in [None, Some(Connect::Opening), Some(Connect::Checking), Some(Connect::Copying)] {
-                assert!(base(before.as_ref()).abs_diff(base(Some(&step))) >= ROWS as u32);
-            }
+            assert!(before.iter().all(|b| base(b).abs_diff(base(&v)) >= ROWS as u32));
         }
         // Replacing is only a question when there is something to replace.
-        assert!(acts(false, Some(&ask(false, 3))).contains(&Act::Same(false)));
-        assert!(!acts(false, Some(&ask(false, 0))).contains(&Act::Same(false)));
-        assert!(!acts(false, Some(&ask(true, 3))).contains(&Act::Same(false)));
-        assert_eq!(acts(true, None)[0], Act::Close);
+        assert!(acts(&ask(false, 3)).contains(&Act::Same(false)));
+        assert!(!acts(&ask(false, 0)).contains(&Act::Same(false)));
+        assert!(!acts(&ask(true, 3)).contains(&Act::Same(false)));
+    }
+
+    #[test]
+    fn only_a_managing_tv_offers_what_it_may_do() {
+        assert_eq!(acts(&connected(true, State::Current)), [Act::Close, Act::Connect, Act::Disconnect]);
+        assert_eq!(acts(&connected(true, State::Restored)), [Act::Close, Act::UseRestored, Act::Disconnect]);
+        for state in [State::Current, State::Restored] {
+            assert_eq!(acts(&connected(false, state)), [Act::Close, Act::Disconnect]);
+        }
     }
 }

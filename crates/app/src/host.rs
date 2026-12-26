@@ -581,6 +581,11 @@ impl AppRig {
         self.flush();
     }
 
+    pub fn on_exit(&mut self) {
+        self.flush();
+        self.sync.forget();
+    }
+
     /// Writes what is kept on a timer now (the read posts, the visits for the new comments): the
     /// app is leaving or may be closed.
     pub fn flush(&mut self) {
@@ -745,6 +750,9 @@ impl AppRig {
     fn poll_sync(&mut self) {
         if let Some(e) = self.sync_error.take() {
             self.store.toast(format!("{} {e}", crate::i18n::tr("The favourites could not be saved:")), self.now_ms);
+        }
+        if let Some(e) = self.sync.take_failed() {
+            self.store.toast(format!("{}: {e}", crate::i18n::tr("Something went wrong")), self.now_ms);
         }
         let before = self.store.prefs.favorites.clone();
         let Some(view) = self.sync.poll(&mut self.store.prefs) else { return };
@@ -2736,11 +2744,10 @@ impl Rig<RdHost> for AppRig {
                     c.decline();
                 }
             }
-            RdFx::SyncUseRestored => {
-                if let Some(c) = self.sync.connecting() {
-                    c.accept_restored();
-                }
-            }
+            RdFx::SyncUseRestored => match self.sync.connecting() {
+                Some(c) => c.accept_restored(),
+                None => self.sync.confirm_restored(),
+            },
             RdFx::VisitSub(sub) => {
                 if self.store.prefs.remember_sub(&sub) {
                     store::store_prefs(&self.store.prefs);

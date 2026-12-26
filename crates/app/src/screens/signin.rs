@@ -140,7 +140,7 @@ impl SignInScreen {
     }
 }
 
-pub(super) fn qr_for(slot: &mut Option<(String, QrCode)>, url: Option<&str>, frame: Rect) {
+fn qr_for(slot: &mut Option<(String, QrCode)>, url: Option<&str>, frame: Rect) {
     match url {
         Some(u) if slot.as_ref().is_none_or(|q| q.0 != u) => {
             *slot = QrCode::new(u).ok().map(|mut q| {
@@ -153,7 +153,7 @@ pub(super) fn qr_for(slot: &mut Option<(String, QrCode)>, url: Option<&str>, fra
     }
 }
 
-pub(super) fn draw_qr(p: Painter, q: &Option<(String, QrCode)>, frame: Rect) {
+fn draw_qr(p: Painter, q: &Option<(String, QrCode)>, frame: Rect) {
     ui::fill(p, Rect::new(frame.x - 20.0, frame.y - 20.0, frame.w + 40.0, frame.h + 40.0), 20.0, if q.is_some() { ui::WHITE } else { ui::surface(0.1) });
     if let Some((_, qr)) = q {
         qr.draw(p, frame);

@@ -511,7 +511,7 @@ fn main() {
                 sdl::SDL_Delay(plx_machine::idle::IDLE_POLL_MS);
             }
         }
-        rig.flush();
+        rig.on_exit();
         log("rdtnative: exit");
         sdl::SDL_Quit();
     }

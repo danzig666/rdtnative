@@ -10,7 +10,7 @@ use crate::store;
 use kybisis_client::{App, Connecting, DeviceInfo, Error, Options, Reason, State, Status, Step, Transport, Trouble, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Never changes: devices only connect to others with the same one.
@@ -20,6 +20,8 @@ const FAVORITES: &str = "favorites";
 const NAME: &str = "name";
 /// Longer than the server takes to answer a request that waits for news.
 const TIMEOUT: Duration = Duration::from_secs(90);
+/// Closing waits for a request that is on its way.
+const CONNECT: Duration = Duration::from_secs(10);
 
 /// The app's own network stack, with the certificates it trusts everywhere else.
 struct Net(reqwest::blocking::Client);
@@ -27,7 +29,7 @@ struct Net(reqwest::blocking::Client);
 impl Net {
     fn new() -> Option<Net> {
         // No redirects: the address is part of what the device signs.
-        let http = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()).no_gzip().timeout(TIMEOUT).build();
+        let http = reqwest::blocking::Client::builder().redirect(reqwest::redirect::Policy::none()).no_gzip().connect_timeout(CONNECT).timeout(TIMEOUT).build();
         http.map(Net).ok()
     }
 }
@@ -72,6 +74,21 @@ impl View {
     pub fn is_connected(&self) -> bool {
         self.status.as_ref().is_some_and(|s| s.is_connected)
     }
+
+    /// Whether this TV may add devices, and answer for the others after a restored server.
+    pub fn is_admin(&self) -> bool {
+        self.is_connected() && self.status.as_ref().is_some_and(|s| s.is_admin)
+    }
+
+    /// Nobody could add or remove devices without this TV.
+    pub fn is_only_admin(&self) -> bool {
+        self.is_admin() && self.devices.len() > 1 && !self.devices.iter().any(|d| d.is_admin && !d.is_this)
+    }
+
+    /// The server came back from a backup, and this TV may say whether to use it.
+    pub fn asks_restored(&self) -> bool {
+        self.is_admin() && self.status.as_ref().is_some_and(|s| s.state == State::Restored)
+    }
 }
 
 #[derive(Default)]
@@ -80,6 +97,8 @@ pub struct Sync {
     connecting: Option<Connecting>,
     seen: u64,
     broken: Option<String>,
+    /// What a request that ran on another thread ended with.
+    failed: Arc<Mutex<Option<String>>>,
 }
 
 fn path() -> PathBuf {
@@ -97,7 +116,10 @@ impl Sync {
     }
 
     fn open(&mut self, prefs: &mut Prefs) {
-        self.app = None;
+        // Also for a copy that another thread still has.
+        if let Some(old) = self.app.take() {
+            old.close();
+        }
         let net = Net::new().map(|n| Arc::new(n) as Arc<dyn Transport>);
         let opened = open(path(), prefs, net, store::store_prefs, plx_machine::present::wake_from_worker);
         // The list on the TV stays as it is when this fails.
@@ -176,14 +198,36 @@ impl Sync {
     /// Forgets the other devices. The favourites stay.
     pub fn disconnect(&mut self) {
         self.stop();
-        if let Some(app) = self.app.clone() {
-            // It may wait for a request that is on its way.
-            plx_base::task::spawn("sync-leave", move || {
-                if let Err(e) = app.disconnect() {
-                    crate::log(&format!("sync: {e}"));
-                }
-            });
-        }
+        self.later(App::disconnect);
+    }
+
+    /// The user takes what a restored server has.
+    pub fn confirm_restored(&mut self) {
+        self.later(App::confirm_restored);
+    }
+
+    /// Runs what may wait for the network.
+    fn later(&self, what: fn(&App) -> Result<(), Error>) {
+        let Some(app) = self.app.clone() else { return };
+        let failed = self.failed.clone();
+        plx_base::task::spawn("sync", move || {
+            if let Err(e) = what(&app) {
+                crate::log(&format!("sync: {e}"));
+                *failed.lock().unwrap() = Some(e.to_string());
+                plx_machine::present::wake_from_worker();
+            }
+        });
+    }
+
+    pub fn take_failed(&self) -> Option<String> {
+        self.failed.lock().unwrap().take()
+    }
+
+    /// At the end of the program, which does not wait for a request that is on its way. Every edit
+    /// is stored already.
+    pub fn forget(&mut self) {
+        self.stop();
+        std::mem::forget(self.app.take());
     }
 }
 
@@ -208,8 +252,13 @@ fn open(path: PathBuf, prefs: &mut Prefs, net: Option<Arc<dyn Transport>>, save:
     Ok(app)
 }
 
+/// With the model, because two TVs would ask about each other by the same name.
 fn device_name() -> String {
-    std::env::var("RDTNATIVE_SIM_NAME").ok().filter(|_| cfg!(any(windows, feature = "sim"))).unwrap_or_else(|| "LG TV".into())
+    if let Some(name) = std::env::var("RDTNATIVE_SIM_NAME").ok().filter(|_| cfg!(any(windows, feature = "sim"))) {
+        return name;
+    }
+    let model = plx_platform::tv::device::device().model.trim();
+    if model.is_empty() { "LG TV".into() } else { format!("LG TV {model}") }
 }
 
 /// Names that Reddit can have. Others stay on this TV, and are not taken from elsewhere: they end
@@ -289,7 +338,7 @@ pub fn state_text(state: State) -> &'static str {
 pub fn trouble_text(trouble: Trouble) -> &'static str {
     match trouble {
         Trouble::Because(Reason::NotACode) => "That is not a number or link of another device",
-        Trouble::Because(Reason::Expired) => "The number has expired, or the other device stopped",
+        Trouble::Because(Reason::Expired) => "The number is wrong or has expired, or the other device stopped",
         Trouble::Because(Reason::Used) => "Another device has used that number",
         Trouble::Because(Reason::WrongDigits) => "That was not the number of the other device",
         Trouble::Because(Reason::Declined) => "The other device said no",
