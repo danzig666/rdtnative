@@ -323,6 +323,10 @@ pub fn delete_account(app: &App, p: &mut Prefs, s: &Saved, only_this: bool) -> R
     Ok(())
 }
 
+pub fn has_account(app: &App, s: &Saved) -> bool {
+    account_id(s).is_some_and(|id| app.get(ACCOUNTS, &id).is_some())
+}
+
 /// The token that another device got for the same account.
 pub fn newer_token(app: &App, s: &Saved) -> Option<String> {
     let item = app.get(ACCOUNTS, &account_id(s)?)?;
@@ -749,6 +753,20 @@ mod tests {
         assert_eq!(newer_token(&tv.app, &new), None);
         delete_account(&tv.app, &mut tv.prefs, &new, true).unwrap();
         assert!(tv.app.get(ACCOUNTS, "abcdefghijklmn/bob").is_none());
+    }
+
+    #[test]
+    fn a_login_refused_here_only_stays_for_the_others() {
+        let mut tv = Tv::new("here").with(ID, "Bob", "RT");
+        tv.fill();
+        let bob = tv.saved.clone().unwrap();
+        assert!(has_account(&tv.app, &bob));
+        // What the host does: it goes on without an account.
+        tv.saved = Some(crate::accounts::signed_out(&bob));
+        tv.put(1);
+        tv.take();
+        assert_eq!(tv.active(), (None, None), "it would fail again at once");
+        assert!(has_account(&tv.app, &bob) && tv.accounts.len() == 1);
     }
 
     #[test]

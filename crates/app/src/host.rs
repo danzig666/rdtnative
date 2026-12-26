@@ -18,7 +18,7 @@ use rd_core::listing::{self, CommentSort, Feed};
 use rd_core::media::{self, Media};
 use rd_core::model::{self, Post, Subreddit};
 use rd_core::ratelimit::Priority;
-use rd_core::session::{Saved, Session};
+use rd_core::session::{AuthLost, Saved, Session};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -722,8 +722,8 @@ impl AppRig {
             crate::seen::save(&self.store.seen);
             self.sync.put_opened();
         }
-        if self.session.as_ref().is_some_and(|s| s.take_auth_lost()) {
-            self.sign_in_lost();
+        if let Some(why) = self.session.as_ref().and_then(|s| s.take_auth_lost()) {
+            self.sign_in_lost(why);
         }
         if self.store.signed_in() && !self.me_busy && now_ms.wrapping_sub(self.me_at) >= crate::inbox::POLL_MS {
             self.refresh_me();
@@ -2121,7 +2121,7 @@ impl AppRig {
     /// out here without revoking. Sign in opens, with the reason, once the user is on a page they
     /// browse (the frame loop waits for one: not over a video, nor in the background); while the
     /// app is hidden the TV says so at once.
-    fn sign_in_lost(&mut self) {
+    fn sign_in_lost(&mut self, why: AuthLost) {
         // On another device the user may have signed in again already.
         if let Some(mut s) = self.store.saved.clone() {
             if let Some(token) = self.sync.newer_token(&s) {
@@ -2136,7 +2136,16 @@ impl AppRig {
             }
         }
         crate::log("account: Reddit refused the sign-in; signing out");
-        self.sign_out(false);
+        match self.store.saved.clone() {
+            // It may still work on the other devices, so it stays in the list.
+            Some(s) if why == AuthLost::Refused && self.sync.is_shared(&s) => {
+                let without = crate::accounts::signed_out(&s);
+                let _ = store::store_saved(&without);
+                self.store.saved = Some(without);
+                self.account_changed();
+            }
+            _ => self.sign_out(false),
+        }
         self.store.signin_lost = true;
         if !self.foreground {
             crate::inbox::system_toast(crate::i18n::tr("Your Reddit sign-in expired. Sign in again."));

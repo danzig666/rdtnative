@@ -266,6 +266,11 @@ impl Sync {
         shared::newer_token(self.app.as_ref()?, account)
     }
 
+    /// Whether other devices use this account too.
+    pub fn is_shared(&self, account: &Saved) -> bool {
+        self.app.as_ref().is_some_and(|app| shared::has_account(app, account))
+    }
+
     pub fn clear_read(&mut self) {
         self.opened.forget_read();
         if let Some(Err(e)) = self.app.as_ref().map(shared::clear_read) {
