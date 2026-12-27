@@ -66,6 +66,8 @@ pub struct View {
     pub devices: Vec<DeviceInfo>,
     /// While the user is connecting a device.
     pub step: Option<Step>,
+    /// This TV is the first device, or tries to be.
+    pub is_first: bool,
     /// Why the local copy could not be opened.
     pub broken: Option<String>,
 }
@@ -100,6 +102,7 @@ impl View {
 pub struct Sync {
     app: Option<App>,
     connecting: Option<Connecting>,
+    is_first: bool,
     seen: u64,
     broken: Option<String>,
     /// The app's data when it was last the same as `had`.
@@ -244,10 +247,14 @@ impl Sync {
             // That was not the user.
             store::EDITED.store(false, Relaxed);
         }
+        let step = self.connecting.as_ref().map(Connecting::step);
+        // From here on, another device can be the first one.
+        self.is_first &= !matches!(step, None | Some(Step::Code { .. }));
         Some(View {
             status: self.app.as_ref().map(App::status),
             devices: self.app.as_ref().map(App::devices).unwrap_or_default(),
-            step: self.connecting.as_ref().map(Connecting::step),
+            step,
+            is_first: self.is_first,
             broken: self.broken.clone(),
         })
     }
@@ -299,15 +306,21 @@ impl Sync {
         }
     }
 
-    pub fn start(&mut self, store: &mut Store) {
+    /// `first`: there is no other device yet, so this one makes the vault.
+    pub fn start(&mut self, store: &mut Store, first: bool) {
         if self.app.is_none() {
             self.open(store);
         }
         self.replaces = false;
         if let Some(app) = &self.app {
             let connecting = app.connect();
-            connecting.start(false);
+            if first {
+                connecting.create();
+            } else {
+                connecting.start(false);
+            }
             self.connecting = Some(connecting);
+            self.is_first = first;
         }
         self.seen = u64::MAX;
     }
@@ -461,7 +474,8 @@ pub fn trouble_text(trouble: Trouble) -> &'static str {
         Trouble::Because(Reason::OldSheet) => "The server does not know this recovery sheet",
         Trouble::Offline => "The server cannot be reached",
         Trouble::NotAdmin => "This TV may not add devices. Use the device that manages the others",
-        Trouble::NoVault => "This server needs a setup link first. Whoever runs it can make one",
+        Trouble::NoVault => "Neither device is connected yet. Choose “This is the first device” on one of them",
+        Trouble::NeedsLink => "This server needs a setup link for the first device. Whoever runs it can make one",
         Trouble::TwoVaults => "Both devices already share data with others. Disconnect one of them first",
         Trouble::SameVault => "These devices are connected already",
         Trouble::SetupRefused => "The setup link was used already or is too old",

@@ -74,10 +74,12 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
 - **Sync with other devices** (test): shares the favourites, filters, searches, settings, read
   posts, API settings and Reddit logins between the TVs that have rdtnative, through a
   [Kybisis](https://github.com/danzig666/kybisis) server of your own, end-to-end encrypted (Settings ›
-  Sync with other devices). Type the number that one device shows on the other, and compare the
-  second number on both. Off until you connect a device. Signing out of an account does so on all of
-  them. A device that is lost can't be removed from the TV yet, and keeps its logins until you end
-  them in your Reddit account. The TV makes no recovery sheet.
+  Sync with other devices). Enter the server's address on each device. On the first one, choose
+  "This is the first device". On the others, choose "Connect to another device", type the number
+  that one device shows on the other, and compare the second number on both. Off until you do this.
+  Signing out of an account does so on all of them. A device that is lost can't be removed from the
+  TV yet, and keeps its logins until you end them in your Reddit account. The TV makes no recovery
+  sheet.
   "Earlier versions" on the same page brings back chosen favourites, filters, searches and
   settings of an earlier time, on all devices. Logins and the API key are not part of that.
 - **Places:** a subreddit's info page (members, rules, sidebar, join) and user profiles (karma,

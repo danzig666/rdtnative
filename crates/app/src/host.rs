@@ -302,8 +302,9 @@ pub enum RdFx {
     UndoHide,
     /// The page of the sharing is open: it hears of news.
     SyncShown,
-    /// Show a number for another device, and wait for it.
-    SyncStart,
+    /// Show a number for another device and wait for it, or make the vault.
+    /// `true`: this is the first device.
+    SyncStart(bool),
     /// The user saw the same number on both. `true` adds this TV's lists to the shared ones.
     SyncConfirm(bool),
     SyncDecline,
@@ -2772,7 +2773,7 @@ impl Rig<RdHost> for AppRig {
                 self.store.bump();
             }
             RdFx::SyncShown => self.listen(from),
-            RdFx::SyncStart => self.sync.start(&mut self.store),
+            RdFx::SyncStart(first) => self.sync.start(&mut self.store, first),
             RdFx::SyncStop => self.sync.stop(),
             RdFx::SyncDisconnect => {
                 self.listen(from);

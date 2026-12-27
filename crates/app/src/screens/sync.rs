@@ -7,7 +7,7 @@ use super::common::{self, State};
 use crate::host::{Confirm, MenuKind, RdArg, RdFx, RdHost, RdMsg, Typing};
 use crate::sync;
 use crate::ui::{self, icon::Kind as Icon, Row, VList};
-use kybisis_client::Step as Connect;
+use kybisis_client::{Step as Connect, Trouble};
 use plx_machine::machine::{Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, Machine, NavOp, ScreenEvent};
 use plx_ui::screen::{At, Dir, DrawFrame, Focusable, GroupSpec, Placed, RenderStrategy, Screen, Step};
 use plx_ui::{Painter, Rect};
@@ -24,6 +24,8 @@ const W: f32 = 940.0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Act {
     Connect,
+    /// There is no other device yet.
+    Create,
     Server,
     Code,
     Cancel,
@@ -36,8 +38,8 @@ enum Act {
     Earlier,
 }
 
-/// What the page offers now.
-fn acts(v: &sync::View) -> &'static [Act] {
+/// What the page offers now. Without a server, that is the first thing to enter.
+fn acts(v: &sync::View, has_server: bool) -> &'static [Act] {
     match &v.step {
         None if v.is_removed() => &[Act::Close, Act::Disconnect],
         None if v.asks_restored() => &[Act::Close, Act::UseRestored, Act::Disconnect],
@@ -45,8 +47,10 @@ fn acts(v: &sync::View) -> &'static [Act] {
         // Only the device that manages the others can add one.
         None if v.is_connected() => &[Act::Close, Act::Earlier, Act::Disconnect],
         // It was connected before, or tried to.
-        None if v.status.is_some() => &[Act::Connect, Act::Server, Act::Earlier],
-        None => &[Act::Connect, Act::Server],
+        None if v.status.is_some() && has_server => &[Act::Connect, Act::Create, Act::Server, Act::Earlier],
+        None if v.status.is_some() => &[Act::Server, Act::Connect, Act::Earlier],
+        None if has_server => &[Act::Connect, Act::Create, Act::Server],
+        None => &[Act::Server, Act::Connect],
         Some(Connect::Code { code: None, .. }) => &[Act::Cancel, Act::Code, Act::Server],
         Some(Connect::Code { .. }) => &[Act::Cancel, Act::Code],
         Some(Connect::Confirm { gives: false, count: 1.., .. }) => &[Act::Different, Act::Same(true), Act::Same(false)],
@@ -56,6 +60,11 @@ fn acts(v: &sync::View) -> &'static [Act] {
         Some(Connect::Done { .. }) => &[Act::Close],
         Some(Connect::Failed { .. }) => &[Act::Cancel, Act::Connect],
     }
+}
+
+/// The server wants a link from the first device.
+fn needs_link(v: &sync::View) -> bool {
+    matches!(v.step, Some(Connect::Code { trouble: Some(Trouble::NeedsLink), .. }))
 }
 
 /// Each step has rows of its own, so that the focus starts at the first one: on the same row it
@@ -92,7 +101,7 @@ impl SyncScreen {
     }
 
     fn acts(cx: &Cx<'_, RdHost>) -> &'static [Act] {
-        acts(&cx.views.store.sync)
+        acts(&cx.views.store.sync, cx.views.store.prefs.sync_server.is_some())
     }
 
     fn list(&self, cx: &Cx<'_, RdHost>) -> VList {
@@ -107,8 +116,10 @@ impl SyncScreen {
             .map(|a| match a {
                 Act::Connect if matches!(st.sync.step, Some(Connect::Failed { .. })) => Row::new("Try again").icon(Icon::Repeat),
                 Act::Connect if st.sync.is_connected() => Row::new("Connect another device").icon(Icon::ListPlus),
-                Act::Connect => Row::new("Connect a device").icon(Icon::ListPlus),
+                Act::Connect => Row::new("Connect to another device").icon(Icon::ListPlus),
+                Act::Create => Row::new("This is the first device").icon(Icon::Check),
                 Act::Server => Row::new("Server").icon(Icon::Key).value(st.prefs.sync_server.clone().map_or_else(|| crate::i18n::tr("Not set").to_string(), |s| s.trim_start_matches("https://").to_string())),
+                Act::Code if needs_link(&st.sync) => Row::new("Type the setup link").icon(Icon::Key),
                 Act::Code => Row::new("Type the other device's number").icon(Icon::Key),
                 Act::Cancel => Row::new("Cancel"),
                 Act::Close => Row::new("Done"),
@@ -125,10 +136,13 @@ impl SyncScreen {
 
     fn run(act: Act, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
         match act {
-            Act::Connect if crate::DATA_TEMPORARY.load(std::sync::atomic::Ordering::Relaxed) => {
+            Act::Connect | Act::Create if crate::DATA_TEMPORARY.load(std::sync::atomic::Ordering::Relaxed) => {
                 fx.push(Fx::App(RdFx::Toast("The TV gives rdtnative no folder that survives a restart, so it cannot stay connected".into())));
             }
-            Act::Connect => fx.push(Fx::App(RdFx::SyncStart)),
+            // Trying again means the same as before.
+            Act::Connect if cx.views.store.sync.is_first => fx.push(Fx::App(RdFx::SyncStart(true))),
+            Act::Connect => fx.push(Fx::App(RdFx::SyncStart(false))),
+            Act::Create => fx.push(Fx::App(RdFx::SyncStart(true))),
             Act::Server => fx.push(Fx::Nav(NavOp::Push(RdArg::Type(Typing::SyncServer)))),
             Act::Code => fx.push(Fx::Nav(NavOp::Push(RdArg::Type(Typing::SyncCode)))),
             Act::Cancel => fx.push(Fx::App(RdFx::SyncStop)),
@@ -275,12 +289,18 @@ impl Screen<RdHost> for SyncScreen {
             }
             None => {
                 let y = para(p, m, "Share your favourites, settings, read posts, API key and Reddit logins with your other TVs. They are encrypted: the server that passes them on cannot read them.", y, ls, ui::WHITE, false, 5);
-                let y = para(p, m, "You need a Kybisis server: your own, or one of somebody you know. Enter its address once on each device.", y + 24.0, hs, ui::DIM, false, 4);
+                let next = if st.prefs.sync_server.is_some() {
+                    "Is another device connected already? Then connect to it. If not, this is the first device, and the others connect to it later."
+                } else {
+                    "You need a Kybisis server: your own, or one of somebody you know. Enter its address once on each device."
+                };
+                let y = para(p, m, next, y + 24.0, hs, ui::DIM, false, 4);
                 if let Some(e) = &v.broken {
                     para(p, m, &format!("{} {e}", crate::i18n::tr("The shared data cannot be opened:")), y + 24.0, hs, bad, true, 4);
                 }
             }
             Some(Connect::Opening) => waiting("Getting a number\u{2026}"),
+            Some(Connect::Checking) if v.is_first => waiting("Setting up\u{2026}"),
             Some(Connect::Checking) => waiting("Looking for the other device\u{2026}"),
             Some(Connect::Copying) => waiting("Copying your data\u{2026}"),
             Some(Connect::Code { code, trouble, is_created, .. }) => {
@@ -291,6 +311,8 @@ impl Screen<RdHost> for SyncScreen {
                     y = para(p, m, "The server is set up. Now connect the other device.", y, ls, ui::accent(), true, 2) + 12.0;
                 }
                 match code {
+                    // Nobody has a number for the first device.
+                    _ if needs_link(v) => {}
                     Some(c) => {
                         y = para(p, m, "On the other device, open the same page and type this number:", y, ls, ui::WHITE, false, 2);
                         ui::text_raw(p, c.digits.as_deref().unwrap_or_default(), X, y + 10.0, big, ui::accent(), ui::ALIGN_LEFT, true);
@@ -323,7 +345,8 @@ impl Screen<RdHost> for SyncScreen {
                 ui::spinner(p, cx.views.now_ms, X + 40.0, y + big as f32 * 1.7 + 50.0);
             }
             Some(Connect::Done { .. }) => {
-                let y = para(p, m, "Connected.", y, ls, ui::accent(), true, 1);
+                let done = if v.is_first { "Ready. On your other devices, enter the same server and choose “Connect to another device”." } else { "Connected." };
+                let y = para(p, m, done, y, ls, ui::accent(), true, 3);
                 let who = if st.accounts.is_empty() { None } else { Some(crate::accounts::names(st).join(", u/")) };
                 let y = para(p, m, &trf("Favourites on this TV: {}", &st.prefs.favorites.len().to_string()), y + 8.0, ls, ui::WHITE, false, 2);
                 if let Some(who) = who {
@@ -366,28 +389,37 @@ mod tests {
         let ask = |gives, count| at(Connect::Confirm { value: "1".into(), other: "TV".into(), gives, makes: false, as_admin: false, count });
         let before = [View::default(), at(Connect::Opening), at(Connect::Checking), at(Connect::Copying), connected(true, State::Current)];
         for v in [ask(true, 3), ask(false, 0), ask(false, 3), at(Connect::Restored), connected(true, State::Restored)] {
-            let acts = acts(&v);
+            let acts = acts(&v, true);
             assert!(matches!(acts[0], Act::Different | Act::Cancel | Act::Close), "{acts:?}");
             assert!(acts.len() <= ROWS);
             // Whatever row had the focus before, it is not one of these.
             assert!(before.iter().all(|b| base(b).abs_diff(base(&v)) >= ROWS as u32));
         }
         // Replacing is only a question when there is something to replace.
-        assert!(acts(&ask(false, 3)).contains(&Act::Same(false)));
-        assert!(!acts(&ask(false, 0)).contains(&Act::Same(false)));
-        assert!(!acts(&ask(true, 3)).contains(&Act::Same(false)));
+        assert!(acts(&ask(false, 3), true).contains(&Act::Same(false)));
+        assert!(!acts(&ask(false, 0), true).contains(&Act::Same(false)));
+        assert!(!acts(&ask(true, 3), true).contains(&Act::Same(false)));
+    }
+
+    #[test]
+    fn a_new_tv_first_needs_a_server_and_then_an_answer() {
+        assert_eq!(acts(&View::default(), false), [Act::Server, Act::Connect]);
+        assert_eq!(acts(&View::default(), true), [Act::Connect, Act::Create, Act::Server]);
+        let before = View { status: Some(Status { is_connected: false, ..connected(true, State::Local).status.unwrap() }), ..Default::default() };
+        assert_eq!(acts(&before, true), [Act::Connect, Act::Create, Act::Server, Act::Earlier]);
+        assert!(acts(&before, true).len() <= ROWS);
     }
 
     #[test]
     fn only_a_managing_tv_offers_what_it_may_do() {
-        assert_eq!(acts(&connected(true, State::Current)), [Act::Close, Act::Connect, Act::Earlier, Act::Disconnect]);
-        assert_eq!(acts(&connected(true, State::Restored)), [Act::Close, Act::UseRestored, Act::Disconnect]);
+        assert_eq!(acts(&connected(true, State::Current), true), [Act::Close, Act::Connect, Act::Earlier, Act::Disconnect]);
+        assert_eq!(acts(&connected(true, State::Restored), true), [Act::Close, Act::UseRestored, Act::Disconnect]);
         for state in [State::Current, State::Restored] {
-            assert_eq!(acts(&connected(false, state)), [Act::Close, Act::Earlier, Act::Disconnect]);
+            assert_eq!(acts(&connected(false, state), true), [Act::Close, Act::Earlier, Act::Disconnect]);
         }
         // Also one that managed the others until it was removed.
         for was_admin in [true, false] {
-            assert_eq!(acts(&connected(was_admin, State::Removed)), [Act::Close, Act::Disconnect]);
+            assert_eq!(acts(&connected(was_admin, State::Removed), true), [Act::Close, Act::Disconnect]);
         }
     }
 }
