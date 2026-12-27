@@ -52,6 +52,9 @@ jobs:
       - name: Tests (rd-core, rd-phone, xtask)
         run: cargo test
       - name: Cross-build (stub-only link) + DT_NEEDED check + IPK
+        env:
+          # Built into the app, for sharing between devices. Empty if there is no such secret.
+          KYBISIS_PASSWORD: ${{ secrets.KYBISIS_PASSWORD }}
         run: cargo xtask ipk
       - name: The package has the page viewer and the ad blocker
         run: |

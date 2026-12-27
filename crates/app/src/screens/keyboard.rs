@@ -115,6 +115,7 @@ fn spec(t: &Typing) -> (String, String, String, usize) {
         Typing::Reply { .. } => ("Reply".into(), "\u{21B5} starts a new line. Done sends it.".into(), "Write a reply\u{2026}".into(), rd_phone::MULTILINE_MAX_LEN),
         Typing::SignInCode => ("Sign-in code".into(), "The address you copied after Allow, or just the code: the part after code= in it.".into(), "https://\u{2026}?code=\u{2026}".into(), 2048),
         Typing::SyncCode => ("The other device's number".into(), "The number it shows, or its link. A setup link or a recovery sheet works too.".into(), "123-456-789".into(), 2048),
+        Typing::SyncPassword => ("The server's password".into(), "Whoever runs the server knows it. A setup link works too.".into(), String::new(), 2048),
         Typing::SyncServer => ("Kybisis server".into(), "Its address, the same on each device. Empty forgets it.".into(), "sync.example.org".into(), 200),
         Typing::IdleSub => ("Idle screen subreddit".into(), "Its pictures fill the screen when the TV is idle. Empty uses r/EarthPorn.".into(), crate::prefs::DEFAULT_IDLE_SUB.into(), 30),
     }
@@ -127,6 +128,7 @@ fn empty_message(t: &Typing) -> Option<&'static str> {
         Typing::GoToSub => Some("Type a subreddit name"),
         Typing::Reply { .. } => Some("The reply is empty"),
         Typing::SyncCode => Some("Type the number of the other device"),
+        Typing::SyncPassword => Some("Type the server's password"),
         _ => None,
     }
 }

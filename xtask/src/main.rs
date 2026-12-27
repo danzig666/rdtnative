@@ -241,10 +241,22 @@ fn cross_env(cmd: &mut Command) -> Result<()> {
     Ok(())
 }
 
+/// The password of the builder's own Kybisis server, for `crates/app/src/sync.rs`: from the environment, else
+/// from a file that git ignores.
+fn sync_password(cmd: &mut Command) {
+    let given = std::env::var("KYBISIS_PASSWORD").ok();
+    let password = given.or_else(|| std::fs::read_to_string("kybisis-password.txt").ok()).unwrap_or_default();
+    match password.trim() {
+        "" => cmd.env_remove("KYBISIS_PASSWORD"),
+        p => cmd.env("KYBISIS_PASSWORD", p),
+    };
+}
+
 fn build() -> Result<()> {
     let mut cmd = Command::new("cargo");
     cmd.args(["build", "--release", "-p", "rdtnative-app", "--target", TARGET]);
     cross_env(&mut cmd)?;
+    sync_password(&mut cmd);
     let st = cmd.status()?;
     if !st.success() {
         bail!("cross build failed");
@@ -620,6 +632,7 @@ mod sim {
         }
         let mut build = Command::new("cargo");
         build.args(["build", "-p", "rdtnative-app", "--features", "sim"]);
+        super::sync_password(&mut build);
         if release {
             build.arg("--release");
         }

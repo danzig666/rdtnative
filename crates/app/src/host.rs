@@ -41,6 +41,7 @@ pub enum Typing {
     IdleSub,
     /// The number or link of a device to share with.
     SyncCode,
+    SyncPassword,
     /// The server where devices meet for that.
     SyncServer,
 }
@@ -2256,7 +2257,7 @@ impl AppRig {
             Typing::Reply { parent, post } if !text.is_empty() => self.reply(from, parent, post, text),
             Typing::SignInCode if !text.is_empty() => self.signin_code(&text),
             Typing::SyncServer => self.sync.set_server(&mut self.store, &text),
-            Typing::SyncCode => {
+            Typing::SyncCode | Typing::SyncPassword => {
                 if let Some(c) = self.sync.connecting() {
                     c.enter(&text);
                 }

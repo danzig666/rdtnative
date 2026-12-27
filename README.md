@@ -178,6 +178,10 @@ cargo xtask ipk                  # target/ipk/io.github.danzig666.rdtnative_<ver
 cargo xtask install              # install on a rooted TV over SSH (see docs/debugging.md)
 ```
 
+To build in the password of your own Kybisis server, put it into `kybisis-password.txt` (git ignores it), or into the
+repository secret `KYBISIS_PASSWORD` for releases. The first TV then connects without asking for it. Anyone with the
+package can find it, and make new vaults on that server with it, but not open existing ones.
+
 Or install the IPK with LG's CLI: `ares-install --device <tv> target/ipk/*.ipk`.
 
 ### Simulator

@@ -7,7 +7,7 @@ use super::common::{self, State};
 use crate::host::{Confirm, MenuKind, RdArg, RdFx, RdHost, RdMsg, Typing};
 use crate::sync;
 use crate::ui::{self, icon::Kind as Icon, Row, VList};
-use kybisis_client::{Step as Connect, Trouble};
+use kybisis_client::Step as Connect;
 use plx_machine::machine::{Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, Machine, NavOp, ScreenEvent};
 use plx_ui::screen::{At, Dir, DrawFrame, Focusable, GroupSpec, Placed, RenderStrategy, Screen, Step};
 use plx_ui::{Painter, Rect};
@@ -51,6 +51,8 @@ fn acts(v: &sync::View, has_server: bool) -> &'static [Act] {
         None if v.status.is_some() => &[Act::Server, Act::Connect, Act::Earlier],
         None if has_server => &[Act::Connect, Act::Create, Act::Server],
         None => &[Act::Server, Act::Connect],
+        // It opens a keyboard, which can be left again.
+        Some(Connect::Code { code: None, .. }) if asks(v) => &[Act::Code, Act::Cancel, Act::Server],
         Some(Connect::Code { code: None, .. }) => &[Act::Cancel, Act::Code, Act::Server],
         Some(Connect::Code { .. }) => &[Act::Cancel, Act::Code],
         Some(Connect::Confirm { gives: false, count: 1.., .. }) => &[Act::Different, Act::Same(true), Act::Same(false)],
@@ -62,9 +64,9 @@ fn acts(v: &sync::View, has_server: bool) -> &'static [Act] {
     }
 }
 
-/// The server wants a link from the first device.
-fn needs_link(v: &sync::View) -> bool {
-    matches!(v.step, Some(Connect::Code { trouble: Some(Trouble::NeedsLink), .. }))
+/// The server wants its password or a link from the first device.
+fn asks(v: &sync::View) -> bool {
+    v.step.as_ref().is_some_and(sync::asks)
 }
 
 /// Each step has rows of its own, so that the focus starts at the first one: on the same row it
@@ -119,7 +121,7 @@ impl SyncScreen {
                 Act::Connect => Row::new("Connect to another device").icon(Icon::ListPlus),
                 Act::Create => Row::new("This is the first device").icon(Icon::Check),
                 Act::Server => Row::new("Server").icon(Icon::Key).value(st.prefs.sync_server.clone().map_or_else(|| crate::i18n::tr("Not set").to_string(), |s| s.trim_start_matches("https://").to_string())),
-                Act::Code if needs_link(&st.sync) => Row::new("Type the setup link").icon(Icon::Key),
+                Act::Code if asks(&st.sync) => Row::new("Type the password").icon(Icon::Key),
                 Act::Code => Row::new("Type the other device's number").icon(Icon::Key),
                 Act::Cancel => Row::new("Cancel"),
                 Act::Close => Row::new("Done"),
@@ -144,6 +146,7 @@ impl SyncScreen {
             Act::Connect => fx.push(Fx::App(RdFx::SyncStart(false))),
             Act::Create => fx.push(Fx::App(RdFx::SyncStart(true))),
             Act::Server => fx.push(Fx::Nav(NavOp::Push(RdArg::Type(Typing::SyncServer)))),
+            Act::Code if asks(&cx.views.store.sync) => fx.push(Fx::Nav(NavOp::Push(RdArg::Type(Typing::SyncPassword)))),
             Act::Code => fx.push(Fx::Nav(NavOp::Push(RdArg::Type(Typing::SyncCode)))),
             Act::Cancel => fx.push(Fx::App(RdFx::SyncStop)),
             Act::Close if cx.views.store.sync.step.is_some() => fx.push(Fx::App(RdFx::SyncStop)),
@@ -312,7 +315,7 @@ impl Screen<RdHost> for SyncScreen {
                 }
                 match code {
                     // Nobody has a number for the first device.
-                    _ if needs_link(v) => {}
+                    _ if asks(v) => {}
                     Some(c) => {
                         y = para(p, m, "On the other device, open the same page and type this number:", y, ls, ui::WHITE, false, 2);
                         ui::text_raw(p, c.digits.as_deref().unwrap_or_default(), X, y + 10.0, big, ui::accent(), ui::ALIGN_LEFT, true);

@@ -18,6 +18,10 @@ use std::time::Duration;
 
 /// Never changes: devices only connect to others with the same one.
 const APP: &str = "io.github.danzig666.rdtnative";
+/// Of the server that the builder of this app runs, so that nobody has to type it. It is not in the
+/// source: `cargo xtask` takes it from the environment or from `kybisis-password.txt`. Whoever has the
+/// app can find it there. It only makes new vaults, and other servers cannot use what they are sent.
+const PASSWORD: Option<&str> = option_env!("KYBISIS_PASSWORD");
 /// Longer than the server takes to answer a request that waits for news.
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// Closing waits for a request that is on its way.
@@ -57,6 +61,11 @@ fn chain(e: &dyn std::error::Error) -> String {
         cause = c.source();
     }
     out
+}
+
+/// Whether the server wants its password or a link from the first device.
+pub fn asks(step: &Step) -> bool {
+    matches!(step, Step::Code { trouble: Some(Trouble::NeedsLink | Trouble::WrongPassword), .. })
 }
 
 /// What the screens show.
@@ -249,7 +258,7 @@ impl Sync {
         }
         let step = self.connecting.as_ref().map(Connecting::step);
         // From here on, another device can be the first one.
-        self.is_first &= !matches!(step, None | Some(Step::Code { .. }));
+        self.is_first &= !matches!(step, None | Some(Step::Code { .. })) || step.as_ref().is_some_and(asks);
         Some(View {
             status: self.app.as_ref().map(App::status),
             devices: self.app.as_ref().map(App::devices).unwrap_or_default(),
@@ -402,6 +411,7 @@ fn open(path: PathBuf, store: &mut Store, net: Option<Arc<dyn Transport>>, save:
     let mut options = Options::new(path, APP);
     options.device_name = device_name();
     options.relay = prefs.sync_server.clone();
+    options.password = PASSWORD.map(String::from);
     options.is_shared = true;
     options.transport = Some(net.ok_or_else(|| Error::Local("no network stack".into()))?);
     let app = App::open(options, changed)?;
@@ -475,7 +485,8 @@ pub fn trouble_text(trouble: Trouble) -> &'static str {
         Trouble::Offline => "The server cannot be reached",
         Trouble::NotAdmin => "This TV may not add devices. Use the device that manages the others",
         Trouble::NoVault => "Neither device is connected yet. Choose “This is the first device” on one of them",
-        Trouble::NeedsLink => "This server needs a setup link for the first device. Whoever runs it can make one",
+        Trouble::NeedsLink => "This server has a password for the first device. Whoever runs it knows it, or can make a setup link",
+        Trouble::WrongPassword => "That is not the password of this server. Capital letters matter",
         Trouble::TwoVaults => "Both devices already share data with others. Disconnect one of them first",
         Trouble::SameVault => "These devices are connected already",
         Trouble::SetupRefused => "The setup link was used already or is too old",
