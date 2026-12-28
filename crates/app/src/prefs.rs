@@ -340,6 +340,9 @@ pub const DEFAULT_IDLE_SUB: &str = "EarthPorn";
 /// The Imgur client ID used until the user enters their own.
 pub const DEFAULT_IMGUR_ID: &str = "981c2f80e996ca3";
 
+/// How many searches are kept.
+pub const SEARCHES_MAX: usize = 30;
+
 /// How many recent subreddits are kept.
 pub const RECENT_MAX: usize = 20;
 
@@ -376,6 +379,23 @@ pub struct Prefs {
     /// "mine" or "r/<name>"), for the start page "Last feed".
     #[serde(default)]
     pub last_feed: Option<String>,
+    /// The Kybisis server where devices meet to share the data (`sync.rs`).
+    #[serde(default)]
+    pub sync_server: Option<String>,
+    /// The favourites are in `sync.db`, which counts from then on.
+    #[serde(default)]
+    pub sync_ready: bool,
+    /// The same for the other lists and the read posts, which came later.
+    #[serde(default)]
+    pub sync_lists: bool,
+    /// The accounts that this TV has in common with the shared data (`shared.rs`). If one of them
+    /// is missing there, somebody signed out of it.
+    #[serde(default)]
+    pub sync_accounts: Vec<String>,
+    /// The settings and sorts that had a shared record. If it is missing, somebody restored a time
+    /// when they were at the default. Stored, because this TV may be off while that happens.
+    #[serde(default)]
+    pub sync_values: std::collections::BTreeSet<String>,
 }
 
 impl Prefs {
@@ -430,7 +450,7 @@ impl Prefs {
         }
         self.history.retain(|h| !h.eq_ignore_ascii_case(q));
         self.history.insert(0, q.to_string());
-        self.history.truncate(30);
+        self.history.truncate(SEARCHES_MAX);
     }
     /// Puts `sub` first in the recent subreddits; false when it already was.
     pub fn remember_sub(&mut self, sub: &str) -> bool {
@@ -490,7 +510,7 @@ pub struct ReadPosts {
     order: VecDeque<String>,
 }
 
-const READ_MAX: usize = 5000;
+pub const READ_MAX: usize = 5000;
 
 impl ReadPosts {
     pub fn contains(&self, id: &str) -> bool {

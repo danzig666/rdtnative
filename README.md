@@ -71,6 +71,18 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   from a subreddit you choose. The TV's screensaver stays away while they play.
 - **Player:** speed (0.5×–2×), quality (Auto to 360p), loop and replay, and the remote's
   Play, Pause, Stop, fast-forward and rewind keys.
+- **Sync with other devices** (test): shares the favourites, filters, searches, settings, read
+  posts, API settings and Reddit logins between the TVs that have rdtnative, through a
+  [Kybisis](https://github.com/danzig666/kybisis) server of your own, end-to-end encrypted (Settings ›
+  Sync with other devices). Enter the server's address on each device. On the first one, choose
+  "This is the first device". On the others, choose "Connect to another device", type the number
+  that one device shows on the other, and compare the second number on both. Off until you do this.
+  Signing out of an account does so on all of them. An access code adds a device without another one
+  nearby. "Devices" shows and renames them, and removes one that is lost. It keeps the logins it had until
+  you end them in your Reddit account. The optional Kybisis app for Android can manage the TVs too: add
+  the app there, and scan the code that the TV shows.
+  "Earlier versions" on the same page brings back chosen favourites, filters, searches and
+  settings of an earlier time, on all devices. Logins and the API key are not part of that.
 - **Places:** a subreddit's info page (members, rules, sidebar, join) and user profiles (karma,
   cake day, posts and comments).
 - **Signed in:** vote, save posts and comments, hide (with undo), join and leave subreddits,
@@ -166,6 +178,10 @@ sh native/lwv/fetch.sh           # once, for web pages (also: python -m pip inst
 cargo xtask ipk                  # target/ipk/io.github.danzig666.rdtnative_<ver>_arm.ipk
 cargo xtask install              # install on a rooted TV over SSH (see docs/debugging.md)
 ```
+
+To build in your own Kybisis server, put its address into `kybisis-server.txt` and its password into
+`kybisis-password.txt` (git ignores both), or into the repository secrets `KYBISIS_SERVER` and `KYBISIS_PASSWORD` for
+releases. The TVs then ask for neither. Another address can still be entered. Anyone with the package can find the password, and make new vaults on that server with it, but not open existing ones.
 
 Or install the IPK with LG's CLI: `ares-install --device <tv> target/ipk/*.ipk`.
 

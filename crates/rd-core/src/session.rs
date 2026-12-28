@@ -7,7 +7,7 @@ use crate::ratelimit::{should_wait, Priority, RateLimit};
 use crate::{now_secs, RdError, OAUTH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// Refresh this many seconds before the access token expires.
@@ -75,8 +75,17 @@ pub struct Session {
     token: Mutex<Option<Token>>,
     rate: Mutex<Option<RateLimit>>,
     /// Reddit no longer takes this user's sign-in (see [`Session::take_auth_lost`]).
-    auth_lost: AtomicBool,
+    auth_lost: Mutex<Option<AuthLost>>,
     unauthorized: AtomicU32,
+}
+
+/// Why a sign-in no longer works.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthLost {
+    /// Reddit says that the refresh token is revoked or expired. That is so on every device.
+    Revoked,
+    /// Fresh tokens keep being refused. That may be so on this device only.
+    Refused,
 }
 
 /// A JSON response with the rate-limit snapshot that came with it.
@@ -99,7 +108,7 @@ impl Session {
             username: Mutex::new(None),
             token: Mutex::new(None),
             rate: Mutex::new(None),
-            auth_lost: AtomicBool::new(false),
+            auth_lost: Mutex::new(None),
             unauthorized: AtomicU32::new(0),
         }
     }
@@ -169,8 +178,8 @@ impl Session {
 
     /// Whether Reddit stopped taking the signed-in user's sign-in (the refresh token was revoked
     /// or expired, or fresh tokens keep being refused), once: the app signs out and asks again.
-    pub fn take_auth_lost(&self) -> bool {
-        self.auth_lost.swap(false, Ordering::Relaxed)
+    pub fn take_auth_lost(&self) -> Option<AuthLost> {
+        self.auth_lost.lock().unwrap().take()
     }
 
     /// Notes how a request went for [`Self::take_auth_lost`]; app-only sessions never lose one.
@@ -180,11 +189,11 @@ impl Session {
         }
         match r {
             Ok(_) => self.unauthorized.store(0, Ordering::Relaxed),
-            Err(RdError::InvalidGrant) => self.auth_lost.store(true, Ordering::Relaxed),
+            Err(RdError::InvalidGrant) => *self.auth_lost.lock().unwrap() = Some(AuthLost::Revoked),
             Err(RdError::Unauthorized) => {
                 if self.unauthorized.fetch_add(1, Ordering::Relaxed) + 1 >= UNAUTHORIZED_LIMIT {
                     self.unauthorized.store(0, Ordering::Relaxed);
-                    self.auth_lost.store(true, Ordering::Relaxed);
+                    self.auth_lost.lock().unwrap().get_or_insert(AuthLost::Refused);
                 }
             }
             Err(_) => {}
@@ -367,21 +376,21 @@ mod tests {
         let unauthorized: Result<(), RdError> = Err(RdError::Unauthorized);
         // A revoked refresh token: at once.
         s.note_auth(&Err::<(), _>(RdError::InvalidGrant));
-        assert!(s.take_auth_lost());
-        assert!(!s.take_auth_lost(), "reported once");
+        assert_eq!(s.take_auth_lost(), Some(AuthLost::Revoked));
+        assert_eq!(s.take_auth_lost(), None, "reported once");
         // Refused tokens: only when it keeps happening; a success in between starts over.
         s.note_auth(&unauthorized);
         s.note_auth(&unauthorized);
         s.note_auth(&Ok(()));
         s.note_auth(&unauthorized);
         s.note_auth(&Err::<(), _>(RdError::NotFound("/x".into())));
-        assert!(!s.take_auth_lost());
+        assert_eq!(s.take_auth_lost(), None);
         s.note_auth(&unauthorized);
         s.note_auth(&unauthorized);
-        assert!(s.take_auth_lost());
+        assert_eq!(s.take_auth_lost(), Some(AuthLost::Refused));
         // Browsing without an account has no sign-in to lose.
         let anon = Session::from_saved(http_client(), &Saved { refresh_token: None, ..user }, "linux").unwrap();
         anon.note_auth(&Err::<(), _>(RdError::InvalidGrant));
-        assert!(!anon.take_auth_lost());
+        assert_eq!(anon.take_auth_lost(), None);
     }
 }

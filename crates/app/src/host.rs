@@ -18,8 +18,8 @@ use rd_core::listing::{self, CommentSort, Feed};
 use rd_core::media::{self, Media};
 use rd_core::model::{self, Post, Subreddit};
 use rd_core::ratelimit::Priority;
-use rd_core::session::{Saved, Session};
-use std::collections::HashSet;
+use rd_core::session::{AuthLost, Saved, Session};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 
 pub struct RdHost;
@@ -39,6 +39,14 @@ pub enum Typing {
     SignInCode,
     /// The subreddit the idle screen shows.
     IdleSub,
+    /// The number or link of a device to share with.
+    SyncCode,
+    SyncPassword,
+    /// The code of a recovery sheet.
+    SyncSheet,
+    DeviceName(crate::devices::Key),
+    /// The server where devices meet for that.
+    SyncServer,
 }
 
 /// The pop-up menus.
@@ -88,6 +96,12 @@ pub enum Confirm {
     ClearRead,
     /// Save API settings with a new client ID: every account is signed out.
     NewClientId,
+    /// Stop sharing with other devices.
+    SyncLeave,
+    /// End the access of another device: its key and name.
+    RemoveDevice(crate::devices::Key, String),
+    /// Make another access code. The present one stops working.
+    NewSheet,
 }
 
 /// What a navigation entry shows.
@@ -127,6 +141,16 @@ pub enum RdArg {
     PostComments { id: String },
     /// Settings › Accounts: the accounts on this TV.
     Accounts,
+    /// Settings › Sync with other devices.
+    Sync,
+    /// Settings › Sync › Earlier versions: the times, or what was different at one of them.
+    Earlier,
+    EarlierAt(i64),
+    /// Settings › Sync › Access code: makes one and shows it.
+    Sheet,
+    /// Settings › Sync › Devices, and one of them.
+    Devices,
+    Device(crate::devices::Key),
     /// One inbox message in full (by fullname).
     Message(String),
     /// A subreddit's info page: numbers, rules, sidebar. `from_feed`: opened from that
@@ -167,6 +191,12 @@ impl ScreenArg for RdArg {
             RdArg::PostComments { .. } => 30,
             RdArg::Accounts => 45,
             RdArg::Message(_) => 46,
+            RdArg::Sync => 49,
+            RdArg::Earlier => 50,
+            RdArg::EarlierAt(_) => 51,
+            RdArg::Sheet => 52,
+            RdArg::Devices => 53,
+            RdArg::Device(_) => 54,
             RdArg::SubInfo { .. } => 40,
             RdArg::Profile(_) => 41,
             RdArg::CustomFeeds => 42,
@@ -286,6 +316,29 @@ pub enum RdFx {
     OpenShare(String),
     /// Put the post hidden last back (Yellow, while its toast offers it).
     UndoHide,
+    /// The page of the sharing is open: it hears of news.
+    SyncShown,
+    /// Show a number for another device and wait for it, or make the vault.
+    /// `true`: this is the first device.
+    SyncStart(bool),
+    /// The user saw the same number on both. `true` adds this TV's lists to the shared ones.
+    SyncConfirm(bool),
+    SyncDecline,
+    SyncUseRestored,
+    SyncStop,
+    SyncDisconnect,
+    /// End the access of another device.
+    RemoveDevice(crate::devices::Key),
+    /// The page of the recovery sheet opened: show the present one, if this TV knows it.
+    ShowSheet,
+    /// Make a recovery sheet. An earlier one stops working.
+    MakeSheet,
+    /// The page left a sheet that it had shown, or a problem.
+    ForgetSheet,
+    /// Read the earlier versions of what is shared.
+    LoadEarlier,
+    /// Make these records what they were at a time.
+    RestoreEarlier(i64, BTreeSet<kybisis_client::RecordKey>),
 }
 
 /// How long Yellow can undo a hide.
@@ -380,6 +433,8 @@ impl Mounter<RdHost> for Mount {
                     Typing::ImgurId => cx.views.store.prefs.imgur_client_id.clone().unwrap_or_default(),
                     Typing::Reply { parent, .. } => cx.views.store.draft_for(parent).unwrap_or_default().to_string(),
                     Typing::IdleSub => cx.views.store.prefs.idle_sub.clone().unwrap_or_default(),
+                    Typing::DeviceName(key) => cx.views.store.sync.devices.iter().find(|d| d.key == *key).map(|d| d.name.clone()).unwrap_or_default(),
+                    Typing::SyncServer => crate::sync::server(&cx.views.store.prefs).unwrap_or_default(),
                     _ => String::new(),
                 };
                 Box::new(keyboard::KeyboardScreen::new(entry, t.clone(), &current, cx))
@@ -391,6 +446,12 @@ impl Mounter<RdHost> for Mount {
             RdArg::Play { url, title, looping } => Box::new(player::PlayerScreen::new(entry, url.clone(), title.clone(), *looping)),
             RdArg::PostComments { id } => Box::new(post::PostScreen::new(entry, id.clone(), None).to_comments()),
             RdArg::Accounts => Box::new(settings::SettingsScreen::accounts(entry)),
+            RdArg::Sync => Box::new(sync::SyncScreen::new(entry)),
+            RdArg::Devices => Box::new(devices::DevicesScreen::new(entry, None)),
+            RdArg::Device(key) => Box::new(devices::DevicesScreen::new(entry, Some(*key))),
+            RdArg::Sheet => Box::new(sheet::SheetScreen::new(entry)),
+            RdArg::Earlier => Box::new(earlier::EarlierScreen::new(entry, None)),
+            RdArg::EarlierAt(point) => Box::new(earlier::EarlierScreen::new(entry, Some(*point))),
             RdArg::Message(name) => Box::new(subs::MessageScreen::new(entry, name.clone())),
             RdArg::SubInfo { sub, from_feed } => Box::new(subinfo::SubInfoScreen::new(entry, sub.clone(), *from_feed)),
             RdArg::Profile(name) => Box::new(profile::ProfileScreen::new(entry, name.clone())),
@@ -402,6 +463,9 @@ impl Mounter<RdHost> for Mount {
 
 /// Results workers post back to the main thread.
 enum Work {
+    Removed(crate::devices::Key, Result<(), String>),
+    Sheet(Result<crate::sync::Sheet, String>),
+    Earlier(Result<Vec<crate::earlier::Earlier>, String>),
     Feed { epoch: u64, key: FeedKey, more: bool, result: Result<(Vec<Post>, Option<String>), rd_core::RdError> },
     /// A thread (by key) arrived: a preview's `partial` one, or a whole one to `merge` over the
     /// copy on screen.
@@ -476,13 +540,18 @@ pub struct AppRig {
     me_busy: bool,
     unread_known: bool,
     unread_gen: u32,
+    /// The sharing with other devices.
+    sync: crate::sync::Sync,
 }
 
 impl AppRig {
     pub fn new() -> Self {
+        let mut store = Store::new();
+        let sync = crate::sync::Sync::at_start(&mut store);
         let mut rig = AppRig {
             mounter: Mount::default(),
-            store: Store::new(),
+            store,
+            sync,
             now_ms: 0,
             measure: plx_gfx::text::TtfMeasure,
             next_req: 0,
@@ -541,8 +610,20 @@ impl AppRig {
     pub fn on_foreground(&mut self) {
         self.store.resume_gen = self.store.resume_gen.wrapping_add(1);
         self.refresh_me();
+        self.sync.set_visible(true);
         self.store.bump();
         plx_machine::present::wake_from_worker();
+    }
+
+    /// Another app is on screen: nothing waits for news from other devices.
+    pub fn on_background(&mut self) {
+        self.sync.set_visible(false);
+        self.flush();
+    }
+
+    pub fn on_exit(&mut self) {
+        self.flush();
+        self.sync.forget();
     }
 
     /// Writes what is kept on a timer now (the read posts, the visits for the new comments): the
@@ -552,11 +633,13 @@ impl AppRig {
             self.read_dirty = false;
             self.read_saved_ms = self.now_ms;
             store::store_read(&self.store.read);
+            self.sync.put_opened();
         }
         if self.seen_dirty {
             self.seen_dirty = false;
             self.seen_saved_ms = self.now_ms;
             crate::seen::save(&self.store.seen);
+            self.sync.put_opened();
         }
     }
 
@@ -657,6 +740,7 @@ impl AppRig {
         self.poll_phone();
         self.poll_signin_phone();
         self.poll_type_phone();
+        self.poll_sync();
         if self.player.active() {
             self.player.tick();
             let notice = self.player.status.lock().unwrap().notice.take();
@@ -673,14 +757,16 @@ impl AppRig {
             self.read_dirty = false;
             self.read_saved_ms = now_ms;
             store::store_read(&self.store.read);
+            self.sync.put_opened();
         }
         if self.seen_dirty && now_ms.wrapping_sub(self.seen_saved_ms) > 10_000 {
             self.seen_dirty = false;
             self.seen_saved_ms = now_ms;
             crate::seen::save(&self.store.seen);
+            self.sync.put_opened();
         }
-        if self.session.as_ref().is_some_and(|s| s.take_auth_lost()) {
-            self.sign_in_lost();
+        if let Some(why) = self.session.as_ref().and_then(|s| s.take_auth_lost()) {
+            self.sign_in_lost(why);
         }
         if self.store.signed_in() && !self.me_busy && now_ms.wrapping_sub(self.me_at) >= crate::inbox::POLL_MS {
             self.refresh_me();
@@ -705,9 +791,63 @@ impl AppRig {
         out
     }
 
+    fn poll_sync(&mut self) {
+        if let Some(e) = self.sync.take_failed() {
+            self.store.toast(format!("{}: {e}", crate::i18n::tr("Something went wrong")), self.now_ms);
+        }
+        let (view, news, error) = self.sync.poll(&mut self.store);
+        if let Some(e) = error {
+            self.store.toast(format!("{} {e}", crate::i18n::tr("This could not be saved:")), self.now_ms);
+        }
+        let Some(view) = view else { return };
+        self.store.sync = view;
+        if news.prefs {
+            self.apply_prefs();
+        }
+        if news.prefs || news.posts {
+            // The feeds show stars, and which posts were read.
+            for f in self.store.feeds.values_mut() {
+                f.gen = f.gen.wrapping_add(1);
+            }
+        }
+        if news.identity {
+            self.store.draft = store::Draft::from_saved(self.store.saved.as_ref());
+            // Votes and saves on the posts are the previous account's.
+            self.store.posts.clear();
+            self.account_changed();
+        }
+        self.store.bump();
+        self.notify_all();
+    }
+
     fn take(&mut self, w: Work) {
         let now = self.now_ms;
         match w {
+            Work::Removed(key, result) => {
+                self.store.removing = None;
+                if let Err(e) = &result {
+                    crate::log(&format!("sync: removing a device: {e}"));
+                }
+                self.store.not_removed = result.err().map(|e| (key, e));
+                self.sync.look_again();
+            }
+            Work::Sheet(result) => {
+                self.store.sheet = match result {
+                    Ok(sheet) => crate::sync::Making::Made(sheet),
+                    Err(e) => {
+                        crate::log(&format!("recovery sheet: {e}"));
+                        crate::sync::Making::Failed(e)
+                    }
+                };
+                self.sync.look_again();
+            }
+            Work::Earlier(result) => {
+                if let Err(e) = &result {
+                    crate::log(&format!("earlier versions: {e}"));
+                    self.store.toast(format!("{}: {e}", crate::i18n::tr("Something went wrong")), now);
+                }
+                self.store.earlier = Some(result.unwrap_or_default());
+            }
             Work::Feed { epoch, key, more, result } => {
                 if epoch != self.epoch {
                     return;
@@ -1314,6 +1454,7 @@ impl AppRig {
                         crate::accounts::upsert(&mut gone, old);
                     }
                     for a in &gone {
+                        self.sync.signed_out(&mut self.store.prefs, a, false);
                         revoke(a);
                     }
                     crate::accounts::store(&self.store.accounts);
@@ -2036,6 +2177,7 @@ impl AppRig {
             crate::accounts::remove(&mut self.store.accounts, name);
             crate::accounts::store(&self.store.accounts);
         }
+        self.sync.signed_out(&mut self.store.prefs, &saved, !tell_reddit);
         if tell_reddit {
             revoke(&saved);
         }
@@ -2047,9 +2189,31 @@ impl AppRig {
     /// out here without revoking. Sign in opens, with the reason, once the user is on a page they
     /// browse (the frame loop waits for one: not over a video, nor in the background); while the
     /// app is hidden the TV says so at once.
-    fn sign_in_lost(&mut self) {
+    fn sign_in_lost(&mut self, why: AuthLost) {
+        // On another device the user may have signed in again already.
+        if let Some(mut s) = self.store.saved.clone() {
+            if let Some(token) = self.sync.newer_token(&s) {
+                crate::log("account: Reddit refused the sign-in; trying another device's");
+                (s.refresh_token, s.access_token, s.expires_at) = (Some(token), None, 0);
+                let _ = store::store_saved(&s);
+                crate::accounts::upsert(&mut self.store.accounts, s.clone());
+                crate::accounts::store(&self.store.accounts);
+                self.store.saved = Some(s);
+                self.account_changed();
+                return;
+            }
+        }
         crate::log("account: Reddit refused the sign-in; signing out");
-        self.sign_out(false);
+        match self.store.saved.clone() {
+            // It may still work on the other devices, so it stays in the list.
+            Some(s) if why == AuthLost::Refused && self.sync.is_shared(&s) => {
+                let without = crate::accounts::signed_out(&s);
+                let _ = store::store_saved(&without);
+                self.store.saved = Some(without);
+                self.account_changed();
+            }
+            _ => self.sign_out(false),
+        }
         self.store.signin_lost = true;
         if !self.foreground {
             crate::inbox::system_toast(crate::i18n::tr("Your Reddit sign-in expired. Sign in again."));
@@ -2088,6 +2252,7 @@ impl AppRig {
         }
         if let Some(a) = crate::accounts::remove(&mut self.store.accounts, name) {
             crate::accounts::store(&self.store.accounts);
+            self.sync.signed_out(&mut self.store.prefs, &a, false);
             revoke(&a);
             self.store.toast(crate::i18n::tr("Removed u/{}").replace("{}", name), self.now_ms);
         }
@@ -2138,6 +2303,18 @@ impl AppRig {
             Typing::FindSub if !text.is_empty() => self.search_subs(from, text),
             Typing::Reply { parent, post } if !text.is_empty() => self.reply(from, parent, post, text),
             Typing::SignInCode if !text.is_empty() => self.signin_code(&text),
+            Typing::SyncServer => self.sync.set_server(&mut self.store, &text),
+            Typing::DeviceName(key) => {
+                if let Some(Err(e)) = self.sync.app().map(|app| crate::devices::rename(&app, &key, &text)) {
+                    self.store.toast(format!("{} {e}", crate::i18n::tr("This could not be saved:")), self.now_ms);
+                }
+            }
+            Typing::SyncSheet if !text.is_empty() => self.sync.recover(&mut self.store, &text),
+            Typing::SyncCode | Typing::SyncPassword => {
+                if let Some(c) = self.sync.connecting() {
+                    c.enter(&text);
+                }
+            }
             Typing::IdleSub => {
                 let sub = text.trim_start_matches("/r/").trim_start_matches("r/");
                 self.store.prefs.idle_sub = (!sub.is_empty()).then(|| sub.to_string());
@@ -2486,12 +2663,7 @@ fn insert_reply(tree: &mut Vec<Node>, node: Node, whole: bool) -> bool {
 /// The saved account after the user saved `cfg`: a different client ID is a different app, so
 /// its tokens and device ID start over; otherwise only the redirect URI and user agent change.
 fn merge(old: Option<&Saved>, cfg: &ApiConfig) -> Saved {
-    match old {
-        Some(o) if o.client_id == cfg.client_id => {
-            Saved { redirect_uri: Some(cfg.redirect_uri.clone()), user_agent: cfg.user_agent.clone(), ..o.clone() }
-        }
-        _ => Saved::from_config(cfg),
-    }
+    cfg.merged(old)
 }
 
 impl Rig<RdHost> for AppRig {
@@ -2541,6 +2713,7 @@ impl Rig<RdHost> for AppRig {
             RdFx::PrefetchThread { id } => self.prefetch_thread(from, id),
             RdFx::MarkSeen { id, at, comments } => {
                 self.store.seen.visit(&id, crate::seen::Visit { at, comments });
+                self.sync.opened.visit(&id, crate::seen::Visit { at, comments });
                 self.seen_dirty = true;
                 if let Some(p) = self.store.posts.get_mut(&id) {
                     p.new_comments = 0;
@@ -2626,6 +2799,7 @@ impl Rig<RdHost> for AppRig {
             RdFx::MarkRead(id) => {
                 if self.store.read.add(&id) {
                     self.read_dirty = true;
+                    self.sync.opened.read(&id, crate::sync::now_ms() / 1000);
                 }
                 if let Some(p) = self.store.posts.get(&id) {
                     crate::history::save(&p.post);
@@ -2651,6 +2825,71 @@ impl Rig<RdHost> for AppRig {
                     fd.gen = fd.gen.wrapping_add(1);
                 }
                 self.store.bump();
+            }
+            RdFx::SyncShown => {
+                self.listen(from);
+                self.sync.refresh();
+            }
+            RdFx::SyncStart(first) => self.sync.start(&mut self.store, first),
+            RdFx::SyncStop => self.sync.stop(),
+            RdFx::SyncDisconnect => {
+                self.listen(from);
+                self.sync.disconnect();
+            }
+            RdFx::SyncConfirm(merge) => self.sync.confirm(&mut self.store.prefs, merge),
+            RdFx::SyncDecline => {
+                if let Some(c) = self.sync.connecting() {
+                    c.decline();
+                }
+            }
+            RdFx::SyncUseRestored => match self.sync.connecting() {
+                Some(c) => c.accept_restored(),
+                None => self.sync.confirm_restored(),
+            },
+            RdFx::RemoveDevice(key) => {
+                if let (Some(app), None) = (self.sync.app(), self.store.removing) {
+                    self.store.removing = Some(key);
+                    self.store.not_removed = None;
+                    self.spawn(from, "remove", move || Work::Removed(key, crate::devices::remove(&app, &key).map_err(|e| e.to_string())));
+                    self.store.bump();
+                }
+            }
+            RdFx::ShowSheet => {
+                if !matches!(self.store.sheet, crate::sync::Making::Waiting) {
+                    let sheet = self.sync.app().and_then(|app| crate::sync::present_sheet(&app));
+                    self.store.sheet = sheet.map_or(crate::sync::Making::No, crate::sync::Making::Made);
+                    self.store.bump();
+                }
+            }
+            RdFx::MakeSheet => {
+                // Two at once would leave one on the screen that does not work.
+                if let (Some(app), false) = (self.sync.app(), matches!(self.store.sheet, crate::sync::Making::Waiting)) {
+                    self.store.sheet = crate::sync::Making::Waiting;
+                    self.spawn(from, "sheet", move || Work::Sheet(crate::sync::make_sheet(&app)));
+                    self.store.bump();
+                }
+            }
+            RdFx::ForgetSheet => {
+                // The page asks for it again next time.
+                if !matches!(self.store.sheet, crate::sync::Making::Waiting) {
+                    self.store.sheet = Default::default();
+                }
+            }
+            RdFx::LoadEarlier => {
+                self.store.earlier = None;
+                match self.sync.app() {
+                    Some(app) => self.spawn(from, "earlier", move || Work::Earlier(crate::earlier::load(&app).map_err(|e| e.to_string()))),
+                    None => self.store.earlier = Some(Vec::new()),
+                }
+            }
+            RdFx::RestoreEarlier(point, keys) => {
+                let restored = self.sync.app().map(|app| app.restore(point, &keys));
+                let said = match restored {
+                    Some(Ok(n)) => crate::i18n::tr("Restored: {}").replace("{}", &n.to_string()),
+                    Some(Err(e)) => format!("{} {e}", crate::i18n::tr("This could not be restored:")),
+                    None => return,
+                };
+                self.store.toast(said, self.now_ms);
             }
             RdFx::VisitSub(sub) => {
                 if self.store.prefs.remember_sub(&sub) {
@@ -2739,6 +2978,7 @@ impl Rig<RdHost> for AppRig {
             RdFx::ClearReadHistory => {
                 self.store.read = Default::default();
                 store::store_read(&self.store.read);
+                self.sync.clear_read();
                 crate::history::clear();
                 self.store.feeds.retain(|k, _| k.feed != Feed::History);
                 self.store.toast("Read history cleared", now);

@@ -52,6 +52,7 @@ enum Act {
     CheckUpdate,
     InstallUpdate,
     IdleSub,
+    Sync,
     Nothing,
 }
 
@@ -110,6 +111,11 @@ impl SettingsScreen {
                     Row::new("Filters and favourites").icon(Icon::Folder).value(format!("{} favourites, {} filters", p.favorites.len(), p.filter_subs.len() + p.filter_words.len())),
                     Act::Lists,
                     "Favourite subreddits for the side menu; subreddits and words whose posts are hidden; search history.",
+                ));
+                v.push((
+                    Row::new("Sync with other devices").icon(Icon::Repeat).value(st.sync.status.as_ref().map_or("Not connected", |s| crate::sync::state_text(s.state))),
+                    Act::Sync,
+                    "Shares your favourite subreddits with other TVs, phones and computers, encrypted, through a server you choose.",
                 ));
                 // No writable folder that survives a restart (Developer Mode on old webOS, or a
                 // package without its data folder): say so instead of signing out silently.
@@ -276,6 +282,7 @@ impl SettingsScreen {
             Act::CheckUpdate => crate::update::check_now(),
             Act::InstallUpdate => crate::update::install(),
             Act::IdleSub => fx.push(Fx::Nav(NavOp::Push(RdArg::Type(Typing::IdleSub)))),
+            Act::Sync => fx.push(Fx::Nav(NavOp::Push(RdArg::Sync))),
             Act::Nothing => {}
         }
     }

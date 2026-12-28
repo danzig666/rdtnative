@@ -28,6 +28,7 @@ pub fn load(active: Option<&Saved>) -> Vec<Saved> {
 
 pub fn store(list: &[Saved]) {
     let written = serde_json::to_vec_pretty(list).map_err(|e| e.to_string()).and_then(|b| crate::store::write_private(&crate::store::data_file(FILE), &b).map_err(|e| e.to_string()));
+    crate::store::edited();
     if let Err(e) = written {
         crate::log(&format!("accounts: save failed: {e}"));
     }

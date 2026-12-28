@@ -31,6 +31,17 @@ pub struct FieldError {
 }
 
 impl ApiConfig {
+    /// `old` with these settings. Its tokens belong to its client ID, so another one ends them.
+    pub fn merged(&self, old: Option<&crate::session::Saved>) -> crate::session::Saved {
+        use crate::session::Saved;
+        match old {
+            Some(o) if o.client_id == self.client_id => {
+                Saved { redirect_uri: Some(self.redirect_uri.clone()), user_agent: self.user_agent.clone(), ..o.clone() }
+            }
+            _ => Saved::from_config(self),
+        }
+    }
+
     /// Builds and validates from raw text fields (trimmed). An empty redirect URI means the default;
     /// an empty user agent means the default too.
     pub fn from_fields(client_id: &str, redirect_uri: &str, user_agent: &str) -> Result<ApiConfig, Vec<FieldError>> {

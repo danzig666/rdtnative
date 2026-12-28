@@ -2,6 +2,9 @@
 .tv-host
 *.ipk
 reddit.json
+# The address and the password of your own Kybisis server, built into the app
+/kybisis-server.txt
+/kybisis-password.txt
 
 # TV libraries pulled by `cargo xtask pull-sysroot` / firmware snapshots (LG binaries, never commit)
 /sysroot
