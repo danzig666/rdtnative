@@ -23,6 +23,8 @@ const APP: &str = "io.github.danzig666.rdtnative";
 /// source: `cargo xtask` takes it from the environment or from `kybisis-password.txt`. Whoever has the
 /// app can find it there. It only makes new vaults, and other servers cannot use what they are sent.
 const PASSWORD: Option<&str> = option_env!("KYBISIS_PASSWORD");
+/// The address of that server, from `kybisis-server.txt` in the same way.
+const SERVER: Option<&str> = option_env!("KYBISIS_SERVER");
 /// Longer than the server takes to answer a request that waits for news.
 const TIMEOUT: Duration = Duration::from_secs(90);
 /// Closing waits for a request that is on its way.
@@ -449,7 +451,7 @@ fn open(path: PathBuf, store: &mut Store, net: Option<Arc<dyn Transport>>, save:
     }
     let mut options = Options::new(path, APP);
     options.device_name = device_name();
-    options.relay = prefs.sync_server.clone();
+    options.relay = server(prefs);
     options.password = PASSWORD.map(String::from);
     options.is_shared = true;
     options.transport = Some(net.ok_or_else(|| Error::Local("no network stack".into()))?);
@@ -470,6 +472,15 @@ fn device_name() -> String {
     }
     let model = plx_platform::tv::device::device().model.trim();
     if model.is_empty() { "LG TV".into() } else { format!("LG TV {model}") }
+}
+
+/// The server that the user named, else the one that is built in.
+pub fn server(prefs: &Prefs) -> Option<String> {
+    chosen(prefs, SERVER)
+}
+
+fn chosen(prefs: &Prefs, built_in: Option<&str>) -> Option<String> {
+    prefs.sync_server.clone().or_else(|| built_in.and_then(address))
 }
 
 /// A server's address as someone types it: `https://` may be left out.
@@ -666,6 +677,12 @@ mod tests {
     fn server_addresses_as_people_type_them() {
         assert_eq!(address(" sync.example.org/ ").as_deref(), Some("https://sync.example.org"));
         assert_eq!(address("  "), None);
+        assert!(SERVER.is_none_or(|s| check_server(s).is_none()), "kybisis-server.txt has no address of a server");
+        let mut prefs = Prefs::default();
+        assert_eq!(chosen(&prefs, None), None);
+        assert_eq!(chosen(&prefs, Some("sync.example.org")).as_deref(), Some("https://sync.example.org"));
+        prefs.sync_server = Some("https://other.example.org".into());
+        assert_eq!(chosen(&prefs, Some("sync.example.org")).as_deref(), Some("https://other.example.org"));
         for ok in ["", "sync.example.org", "https://sync.example.org:8443", "http://127.0.0.1:8080"] {
             assert_eq!(check_server(ok), None, "{ok}");
         }

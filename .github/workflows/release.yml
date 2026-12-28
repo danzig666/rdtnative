@@ -53,7 +53,8 @@ jobs:
         run: cargo test
       - name: Cross-build (stub-only link) + DT_NEEDED check + IPK
         env:
-          # Built into the app, for sharing between devices. Empty if there is no such secret.
+          # Built into the app, for sharing between devices. Empty if there are no such secrets.
+          KYBISIS_SERVER: ${{ secrets.KYBISIS_SERVER }}
           KYBISIS_PASSWORD: ${{ secrets.KYBISIS_PASSWORD }}
         run: cargo xtask ipk
       - name: The package has the page viewer and the ad blocker

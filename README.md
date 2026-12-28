@@ -77,9 +77,10 @@ Screenshots from the Windows simulator, which runs the same UI code as the TV.
   Sync with other devices). Enter the server's address on each device. On the first one, choose
   "This is the first device". On the others, choose "Connect to another device", type the number
   that one device shows on the other, and compare the second number on both. Off until you do this.
-  Signing out of an account does so on all of them. A device that is lost can't be removed from the
-  TV yet, and keeps its logins until you end them in your Reddit account. The TV makes no recovery
-  sheet.
+  Signing out of an account does so on all of them. An access code adds a device without another one
+  nearby. "Devices" shows and renames them, and removes one that is lost. It keeps the logins it had until
+  you end them in your Reddit account. The optional Kybisis app for Android can manage the TVs too: add
+  the app there, and scan the code that the TV shows.
   "Earlier versions" on the same page brings back chosen favourites, filters, searches and
   settings of an earlier time, on all devices. Logins and the API key are not part of that.
 - **Places:** a subreddit's info page (members, rules, sidebar, join) and user profiles (karma,
@@ -178,9 +179,9 @@ cargo xtask ipk                  # target/ipk/io.github.danzig666.rdtnative_<ver
 cargo xtask install              # install on a rooted TV over SSH (see docs/debugging.md)
 ```
 
-To build in the password of your own Kybisis server, put it into `kybisis-password.txt` (git ignores it), or into the
-repository secret `KYBISIS_PASSWORD` for releases. The first TV then connects without asking for it. Anyone with the
-package can find it, and make new vaults on that server with it, but not open existing ones.
+To build in your own Kybisis server, put its address into `kybisis-server.txt` and its password into
+`kybisis-password.txt` (git ignores both), or into the repository secrets `KYBISIS_SERVER` and `KYBISIS_PASSWORD` for
+releases. The TVs then ask for neither. Another address can still be entered. Anyone with the package can find the password, and make new vaults on that server with it, but not open existing ones.
 
 Or install the IPK with LG's CLI: `ares-install --device <tv> target/ipk/*.ipk`.
 

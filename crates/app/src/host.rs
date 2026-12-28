@@ -430,7 +430,7 @@ impl Mounter<RdHost> for Mount {
                     Typing::Reply { parent, .. } => cx.views.store.draft_for(parent).unwrap_or_default().to_string(),
                     Typing::IdleSub => cx.views.store.prefs.idle_sub.clone().unwrap_or_default(),
                     Typing::DeviceName(key) => cx.views.store.sync.devices.iter().find(|d| d.key == *key).map(|d| d.name.clone()).unwrap_or_default(),
-                    Typing::SyncServer => cx.views.store.prefs.sync_server.clone().unwrap_or_default(),
+                    Typing::SyncServer => crate::sync::server(&cx.views.store.prefs).unwrap_or_default(),
                     _ => String::new(),
                 };
                 Box::new(keyboard::KeyboardScreen::new(entry, t.clone(), &current, cx))

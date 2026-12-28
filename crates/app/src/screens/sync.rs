@@ -109,7 +109,7 @@ impl SyncScreen {
     }
 
     fn acts(cx: &Cx<'_, RdHost>) -> &'static [Act] {
-        acts(&cx.views.store.sync, cx.views.store.prefs.sync_server.is_some())
+        acts(&cx.views.store.sync, sync::server(&cx.views.store.prefs).is_some())
     }
 
     fn list(&self, cx: &Cx<'_, RdHost>) -> VList {
@@ -126,7 +126,7 @@ impl SyncScreen {
                 Act::Connect if st.sync.is_connected() => Row::new("Connect another device").icon(Icon::ListPlus),
                 Act::Connect => Row::new("Connect to another device").icon(Icon::ListPlus),
                 Act::Create => Row::new("This is the first device").icon(Icon::Check),
-                Act::Server => Row::new("Server").icon(Icon::Key).value(st.prefs.sync_server.clone().map_or_else(|| crate::i18n::tr("Not set").to_string(), |s| s.trim_start_matches("https://").to_string())),
+                Act::Server => Row::new("Server").icon(Icon::Key).value(sync::server(&st.prefs).map_or_else(|| crate::i18n::tr("Not set").to_string(), |s| s.trim_start_matches("https://").to_string())),
                 Act::Code if asks(&st.sync) => Row::new("Type the password").icon(Icon::Key),
                 Act::Code => Row::new("Type the other device's number").icon(Icon::Key),
                 Act::Cancel => Row::new("Cancel"),
@@ -307,7 +307,7 @@ impl Screen<RdHost> for SyncScreen {
             }
             None => {
                 let y = para(p, m, "Share your favourites, settings, read posts, API key and Reddit logins with your other TVs. They are encrypted: the server that passes them on cannot read them.", y, ls, ui::WHITE, false, 5);
-                let next = if st.prefs.sync_server.is_some() {
+                let next = if sync::server(&st.prefs).is_some() {
                     "Is another device connected already? Then connect to it, or use an access code if it is not at hand. If not, this is the first device, and the others connect to it later."
                 } else {
                     "You need a Kybisis server: your own, or one of somebody you know. Enter its address once on each device."
