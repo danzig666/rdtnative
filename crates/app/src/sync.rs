@@ -521,8 +521,8 @@ pub fn state_text(state: State) -> &'static str {
     }
 }
 
-/// A recovery sheet that was just made. There is no other copy of the code, and it opens everything: it
-/// must not get into logs, messages or files.
+/// A recovery sheet, for the screen. The code opens everything: it must not get into logs, messages or
+/// files. The library keeps it where it keeps the keys.
 pub struct Sheet {
     /// In groups of four.
     pub code: String,
@@ -539,11 +539,20 @@ pub enum Making {
     No,
     Waiting,
     Failed(String),
-    /// It stays until it was on the screen: an earlier sheet does not work any more.
+    /// The present one, new or not.
     Made(Sheet),
 }
 
-/// Makes a recovery sheet. Waits for the network.
+/// The present recovery sheet, if this TV made it or was connected with it.
+pub fn present_sheet(app: &App) -> Option<Sheet> {
+    let sheet = app.recovery_sheet().unwrap_or_else(|e| {
+        crate::log(&format!("sync: reading the recovery sheet: {e}"));
+        None
+    });
+    sheet.map(|s| Sheet { code: s.code.grouped().to_string(), link: s.link, earlier_lingers: false })
+}
+
+/// Makes a recovery sheet. An earlier one stops working. Waits for the network.
 pub fn make_sheet(app: &App) -> Result<Sheet, String> {
     let new = app.new_recovery_sheet().map_err(|e| e.to_string())?;
     if let Some(e) = &new.earlier_lingers {

@@ -100,6 +100,8 @@ pub enum Confirm {
     SyncLeave,
     /// End the access of another device: its key and name.
     RemoveDevice(crate::devices::Key, String),
+    /// Make another access code. The present one stops working.
+    NewSheet,
 }
 
 /// What a navigation entry shows.
@@ -327,6 +329,8 @@ pub enum RdFx {
     SyncDisconnect,
     /// End the access of another device.
     RemoveDevice(crate::devices::Key),
+    /// The page of the recovery sheet opened: show the present one, if this TV knows it.
+    ShowSheet,
     /// Make a recovery sheet. An earlier one stops working.
     MakeSheet,
     /// The page left a sheet that it had shown, or a problem.
@@ -2850,6 +2854,13 @@ impl Rig<RdHost> for AppRig {
                     self.store.bump();
                 }
             }
+            RdFx::ShowSheet => {
+                if !matches!(self.store.sheet, crate::sync::Making::Waiting) {
+                    let sheet = self.sync.app().and_then(|app| crate::sync::present_sheet(&app));
+                    self.store.sheet = sheet.map_or(crate::sync::Making::No, crate::sync::Making::Made);
+                    self.store.bump();
+                }
+            }
             RdFx::MakeSheet => {
                 // Two at once would leave one on the screen that does not work.
                 if let (Some(app), false) = (self.sync.app(), matches!(self.store.sheet, crate::sync::Making::Waiting)) {
@@ -2859,7 +2870,7 @@ impl Rig<RdHost> for AppRig {
                 }
             }
             RdFx::ForgetSheet => {
-                // One that nobody has seen yet stays, and the page shows it next time.
+                // The page asks for it again next time.
                 if !matches!(self.store.sheet, crate::sync::Making::Waiting) {
                     self.store.sheet = Default::default();
                 }

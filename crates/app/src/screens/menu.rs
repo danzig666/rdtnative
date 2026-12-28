@@ -95,7 +95,7 @@ const UNASKED_GRACE_MS: u32 = 800;
 /// How many lines the title may have.
 fn title_lines(kind: &MenuKind) -> usize {
     // It says what disconnecting means.
-    if matches!(kind, MenuKind::Confirm(Confirm::SyncLeave | Confirm::RemoveDevice(..))) {
+    if matches!(kind, MenuKind::Confirm(Confirm::SyncLeave | Confirm::RemoveDevice(..) | Confirm::NewSheet)) {
         4
     } else {
         2
@@ -302,6 +302,7 @@ impl MenuScreen {
                         "Disconnect",
                     ),
                     Confirm::RemoveDevice(_, name) => (tr("Remove \u{201c}{}\u{201d}? It gets nothing new. What it has stays on it, also the Reddit logins: you can end those in your Reddit account.").replace("{}", name), "Remove"),
+                    Confirm::NewSheet => (tr("Replace the access code? Do this only if somebody else may know it. The present code stops working, also where you wrote it down. Connected devices stay connected."), "Replace"),
                     Confirm::SyncLeave => (tr("Disconnect this TV? Your data and logins stay here and on the other devices, but are not shared any more."), "Disconnect"),
                     Confirm::NewClientId => (tr("Save a new client ID? It signs out every account on this TV."), "Save and sign out"),
                 };
@@ -465,6 +466,7 @@ impl MenuScreen {
                     Confirm::ClearRead => RdFx::ClearReadHistory,
                     Confirm::NewClientId => RdFx::SaveApi,
                     Confirm::RemoveDevice(key, _) => RdFx::RemoveDevice(key),
+                    Confirm::NewSheet => RdFx::MakeSheet,
                     Confirm::SyncLeave => RdFx::SyncDisconnect,
                 }));
             }

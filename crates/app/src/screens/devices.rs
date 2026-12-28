@@ -218,7 +218,7 @@ impl Screen<RdHost> for DevicesScreen {
             (None, _) => {
                 let y = para(p, m, "This device is not connected any more.", y, ls, ui::accent(), true, 2);
                 if st.sync.has_sheet {
-                    para(p, m, "Could somebody with that device know the access code? Then make a new one, because the code would let it in again.", y + 16.0, ls, ui::WHITE, false, 4);
+                    para(p, m, "Could somebody with that device know the access code? Then replace it, because the code would let it in again.", y + 16.0, ls, ui::WHITE, false, 4);
                 }
             }
         }

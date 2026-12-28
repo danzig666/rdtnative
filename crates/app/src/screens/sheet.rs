@@ -1,11 +1,11 @@
 //! Settings › Sync › Access code: a Kybisis recovery sheet, which connects a new device without another one at hand,
-//! as often as needed, also when every device is lost. It is made only when the user asks for it, because the earlier one stops working then, and it is
-//! shown once.
+//! as often as needed, also when every device is lost. The page shows it whenever the user wants, if this TV made it or was connected with
+//! it. Another one is made only after a question, because the earlier one stops working then.
 
 use super::common::{self, State};
 use super::signin::{draw_qr, qr_for};
 use super::sync::para;
-use crate::host::{RdFx, RdHost, RdMsg};
+use crate::host::{Confirm, MenuKind, RdArg, RdFx, RdHost, RdMsg};
 use crate::sync::Making;
 use crate::ui::{self, icon::Kind as Icon, Row, VList};
 use plx_machine::machine::{Cx, Effects, EntryId, FocusKey, Fx, GroupId, Handled, Machine, NavOp, ScreenEvent};
@@ -39,8 +39,8 @@ impl SheetScreen {
     /// The first row never changes anything: a page can come while the user presses OK.
     fn len(cx: &Cx<'_, RdHost>) -> usize {
         match cx.views.store.sheet {
-            Making::No | Making::Failed(_) => 2,
-            Making::Waiting | Making::Made(_) => 1,
+            Making::No | Making::Failed(_) | Making::Made(_) => 2,
+            Making::Waiting => 1,
         }
     }
 
@@ -53,11 +53,11 @@ impl SheetScreen {
     fn rows(cx: &Cx<'_, RdHost>) -> Vec<Row> {
         let make = |s| Row::new(s).icon(Icon::Key);
         match cx.views.store.sheet {
-            Making::No if cx.views.store.sync.has_sheet => vec![Row::new("Back"), make("Make a new one")],
+            Making::No if cx.views.store.sync.has_sheet => vec![Row::new("Back"), make("Replace it")],
             Making::No => vec![Row::new("Back"), make("Make an access code")],
             Making::Failed(_) => vec![Row::new("Back"), Row::new("Try again").icon(Icon::Repeat)],
             Making::Waiting => vec![Row::new("Back")],
-            Making::Made(_) => vec![Row::new("I have saved it").icon(Icon::Check)],
+            Making::Made(_) => vec![Row::new("Done").icon(Icon::Check), make("Replace it")],
         }
     }
 }
@@ -69,11 +69,18 @@ impl Machine<RdHost> for SheetScreen {
             return self.step(&a, cx, fx);
         }
         match ev {
-            ScreenEvent::Mount => fx.push(Fx::App(RdFx::SyncShown)),
+            ScreenEvent::Mount => {
+                fx.push(Fx::App(RdFx::SyncShown));
+                fx.push(Fx::App(RdFx::ShowSheet));
+            }
             ScreenEvent::Unmount => fx.push(Fx::App(RdFx::ForgetSheet)),
             ScreenEvent::Async(_, RdMsg::Changed) | ScreenEvent::Uncover => fx.invalidate(Provenance::Lifecycle),
             ScreenEvent::Activate(e) => match self.list(cx).index(*e, Self::len(cx)) {
                 Some(0) => fx.push(Fx::Nav(NavOp::Pop)),
+                // The present one would stop working, so that takes a question. Not after a problem: it was answered.
+                Some(_) if cx.views.store.sync.has_sheet && !matches!(cx.views.store.sheet, Making::Failed(_)) => {
+                    fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Confirm(Confirm::NewSheet)))));
+                }
                 Some(_) => fx.push(Fx::App(RdFx::MakeSheet)),
                 None => {}
             },
@@ -139,7 +146,7 @@ impl Screen<RdHost> for SheetScreen {
                 ui::text(p, "Making the access code\u{2026}", X + 110.0, y + 40.0, ls, ui::WHITE, ui::ALIGN_LEFT, true);
             }
             Making::Made(sheet) => {
-                let y = para(p, m, "Take a photo of this, or write it down. It is not shown again.", y, ls, ui::accent(), true, 2) + 24.0;
+                let y = para(p, m, "It connects new devices, as often as you like. Keep a photo or a copy outside your devices, in case you lose them all.", y, ls, ui::accent(), true, 3) + 24.0;
                 // Two lines, so that it is easy to copy.
                 let (one, two) = sheet.code.split_at(sheet.code.len().min(20));
                 let big = ui::sz(48);
@@ -163,7 +170,7 @@ impl Screen<RdHost> for SheetScreen {
                     y = para(p, m, e, y + 8.0, ui::sz(20), ui::FAINT, false, 3) + 24.0;
                 }
                 y = para(p, m, "It connects new devices without another one nearby, as often as you like. It also gets your data back if you lose every device, as long as the server still has it.", y, ls, ui::WHITE, false, 5);
-                let now = if st.sync.has_sheet { "You have made one. A new one replaces it, and the earlier one stops working." } else { "You have none yet." };
+                let now = if st.sync.has_sheet { "There is one, but this TV cannot show it: it was made on another device or with an older version. Look there, or replace it." } else { "You have none yet." };
                 para(p, m, now, y + 24.0, hs, ui::DIM, false, 3);
             }
         }
