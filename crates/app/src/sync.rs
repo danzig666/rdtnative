@@ -88,7 +88,7 @@ pub struct View {
 
 impl View {
     pub fn is_connected(&self) -> bool {
-        self.status.as_ref().is_some_and(|s| s.is_connected)
+        self.status.as_ref().is_some_and(|s| s.is_connected && s.state != State::Removed)
     }
 
     /// Whether this TV may add devices, and answer for the others after a restored server.
@@ -96,9 +96,9 @@ impl View {
         self.is_connected() && self.status.as_ref().is_some_and(|s| s.is_admin)
     }
 
-    /// Another device disconnected this one.
+    /// Another device ended the access of this one. It can connect again like a new one.
     pub fn is_removed(&self) -> bool {
-        self.is_connected() && self.status.as_ref().is_some_and(|s| s.state == State::Removed)
+        self.status.as_ref().is_some_and(|s| s.state == State::Removed)
     }
 
     /// Nobody could add or remove devices without this TV.
@@ -214,7 +214,7 @@ impl Sync {
         let status = app.status();
         let content = app.content();
         let mut news = shared::take(app, &mut store.mine(), self.replaces)?;
-        if !status.is_connected {
+        if !status.is_connected || status.state == State::Removed {
             self.filled = false;
         } else if !self.filled && status.state == State::Current && self.connecting.as_ref().is_none_or(|c| matches!(c.step(), Step::Done { .. })) {
             // Everything has been read. The order matters: what is there already wins.

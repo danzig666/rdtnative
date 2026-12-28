@@ -46,7 +46,6 @@ enum Act {
 /// What the page offers now. Without a server, that is the first thing to enter.
 fn acts(v: &sync::View, has_server: bool) -> &'static [Act] {
     match &v.step {
-        None if v.is_removed() => &[Act::Close, Act::Disconnect],
         None if v.asks_restored() => &[Act::Close, Act::UseRestored, Act::Disconnect],
         None if v.is_admin() => &[Act::Close, Act::Connect, Act::Devices, Act::Sheet, Act::Earlier, Act::Disconnect],
         // Only the device that manages the others can add one.
@@ -273,7 +272,7 @@ impl Screen<RdHost> for SyncScreen {
         match &v.step {
             None if v.is_removed() => {
                 let y = para(p, m, "This TV was removed", y, ls, ui::accent(), true, 2);
-                para(p, m, "Your data stays here, but is no longer shared. To share it again, first choose “Disconnect this TV”, then connect it.", y + 16.0, ls, ui::WHITE, false, 4);
+                para(p, m, "Your data stays here, but is no longer shared. To share it again, connect this TV to another device or use an access code.", y + 16.0, ls, ui::WHITE, false, 4);
             }
             None if v.is_connected() => {
                 let status = v.status.as_ref();
@@ -449,9 +448,11 @@ mod tests {
         for state in [State::Current, State::Restored] {
             assert_eq!(acts(&connected(false, state), true), [Act::Close, Act::Devices, Act::Earlier, Act::Disconnect]);
         }
-        // Also one that managed the others until it was removed.
+        // A removed one connects again like a new one, also if it managed the others.
         for was_admin in [true, false] {
-            assert_eq!(acts(&connected(was_admin, State::Removed), true), [Act::Close, Act::Disconnect]);
+            let v = connected(was_admin, State::Removed);
+            assert_eq!(acts(&v, true), [Act::Connect, Act::Create, Act::Recover, Act::Server, Act::Earlier]);
+            assert!(v.is_removed() && !v.is_connected() && !v.is_admin());
         }
     }
 }
