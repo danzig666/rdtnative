@@ -16,7 +16,7 @@ use std::time::Instant;
 
 const G: GroupId = GroupId(1);
 const BASE: u32 = 0x1000_0000;
-const ROWS: usize = 4;
+const ROWS: usize = 5;
 const X: f32 = 160.0;
 /// The left side.
 const W: f32 = 940.0;
@@ -36,6 +36,10 @@ enum Act {
     UseRestored,
     Disconnect,
     Earlier,
+    /// Make a recovery sheet.
+    Sheet,
+    /// Connect with one.
+    Recover,
 }
 
 /// What the page offers now. Without a server, that is the first thing to enter.
@@ -43,15 +47,16 @@ fn acts(v: &sync::View, has_server: bool) -> &'static [Act] {
     match &v.step {
         None if v.is_removed() => &[Act::Close, Act::Disconnect],
         None if v.asks_restored() => &[Act::Close, Act::UseRestored, Act::Disconnect],
-        None if v.is_admin() => &[Act::Close, Act::Connect, Act::Earlier, Act::Disconnect],
+        None if v.is_admin() => &[Act::Close, Act::Connect, Act::Sheet, Act::Earlier, Act::Disconnect],
         // Only the device that manages the others can add one.
         None if v.is_connected() => &[Act::Close, Act::Earlier, Act::Disconnect],
         // It was connected before, or tried to.
-        None if v.status.is_some() && has_server => &[Act::Connect, Act::Create, Act::Server, Act::Earlier],
+        None if v.status.is_some() && has_server => &[Act::Connect, Act::Create, Act::Recover, Act::Server, Act::Earlier],
         None if v.status.is_some() => &[Act::Server, Act::Connect, Act::Earlier],
-        None if has_server => &[Act::Connect, Act::Create, Act::Server],
+        None if has_server => &[Act::Connect, Act::Create, Act::Recover, Act::Server],
         None => &[Act::Server, Act::Connect],
-        // It opens a keyboard, which can be left again.
+        // They open a keyboard, which can be left again.
+        Some(Connect::Code { .. }) if v.by_sheet => &[Act::Recover, Act::Cancel],
         Some(Connect::Code { code: None, .. }) if asks(v) => &[Act::Code, Act::Cancel, Act::Server],
         Some(Connect::Code { code: None, .. }) => &[Act::Cancel, Act::Code, Act::Server],
         Some(Connect::Code { .. }) => &[Act::Cancel, Act::Code],
@@ -60,6 +65,7 @@ fn acts(v: &sync::View, has_server: bool) -> &'static [Act] {
         Some(Connect::Opening | Connect::Checking | Connect::Waiting { .. } | Connect::Copying) => &[Act::Cancel],
         Some(Connect::Restored) => &[Act::Cancel, Act::UseRestored],
         Some(Connect::Done { .. }) => &[Act::Close],
+        Some(Connect::Failed { .. }) if v.by_sheet => &[Act::Cancel, Act::Recover],
         Some(Connect::Failed { .. }) => &[Act::Cancel, Act::Connect],
     }
 }
@@ -131,6 +137,9 @@ impl SyncScreen {
                 Act::Different => Row::new("Not the same number"),
                 Act::UseRestored => Row::new("Go on with this server").icon(Icon::Check),
                 Act::Earlier => Row::new("Earlier versions").icon(Icon::Repeat),
+                Act::Sheet => Row::new("Access code").icon(Icon::Key).value(crate::i18n::tr(if st.sync.has_sheet { "Made" } else { "None" }).to_string()),
+                Act::Recover if st.sync.step.is_some() => Row::new("Type the access code").icon(Icon::Key),
+                Act::Recover => Row::new("I have an access code").icon(Icon::Key),
                 Act::Disconnect => Row::new("Disconnect this TV").icon(Icon::Leave),
             })
             .collect()
@@ -138,7 +147,7 @@ impl SyncScreen {
 
     fn run(act: Act, cx: &Cx<'_, RdHost>, fx: &mut Effects<'_, RdHost>) {
         match act {
-            Act::Connect | Act::Create if crate::DATA_TEMPORARY.load(std::sync::atomic::Ordering::Relaxed) => {
+            Act::Connect | Act::Create | Act::Recover if crate::DATA_TEMPORARY.load(std::sync::atomic::Ordering::Relaxed) => {
                 fx.push(Fx::App(RdFx::Toast("The TV gives rdtnative no folder that survives a restart, so it cannot stay connected".into())));
             }
             // Trying again means the same as before.
@@ -154,6 +163,8 @@ impl SyncScreen {
             Act::Same(merge) => fx.push(Fx::App(RdFx::SyncConfirm(merge))),
             Act::Different => fx.push(Fx::App(RdFx::SyncDecline)),
             Act::UseRestored => fx.push(Fx::App(RdFx::SyncUseRestored)),
+            Act::Sheet => fx.push(Fx::Nav(NavOp::Push(RdArg::Sheet))),
+            Act::Recover => fx.push(Fx::Nav(NavOp::Push(RdArg::Type(Typing::SyncSheet)))),
             Act::Earlier => fx.push(Fx::Nav(NavOp::Push(RdArg::Earlier))),
             Act::Disconnect => fx.push(Fx::Nav(NavOp::Present(RdArg::Menu(MenuKind::Confirm(Confirm::SyncLeave))))),
         }
@@ -285,7 +296,9 @@ impl Screen<RdHost> for SyncScreen {
                     if s.pending > 0 {
                         y = para(p, m, &trf("Changes the server does not have yet: {}", &s.pending.to_string()), y + 8.0, hs, ui::DIM, false, 2);
                     }
-                    if !s.is_admin {
+                    if s.is_admin && !v.has_sheet {
+                        para(p, m, "Make an access code: without one, the shared data is lost if you lose every connected device.", y + 8.0, hs, ui::DIM, false, 2);
+                    } else if !s.is_admin {
                         para(p, m, "To add a device, use the one that manages the others.", y + 8.0, hs, ui::DIM, false, 2);
                     }
                 }
@@ -293,7 +306,7 @@ impl Screen<RdHost> for SyncScreen {
             None => {
                 let y = para(p, m, "Share your favourites, settings, read posts, API key and Reddit logins with your other TVs. They are encrypted: the server that passes them on cannot read them.", y, ls, ui::WHITE, false, 5);
                 let next = if st.prefs.sync_server.is_some() {
-                    "Is another device connected already? Then connect to it. If not, this is the first device, and the others connect to it later."
+                    "Is another device connected already? Then connect to it, or use an access code if it is not at hand. If not, this is the first device, and the others connect to it later."
                 } else {
                     "You need a Kybisis server: your own, or one of somebody you know. Enter its address once on each device."
                 };
@@ -304,6 +317,7 @@ impl Screen<RdHost> for SyncScreen {
             }
             Some(Connect::Opening) => waiting("Getting a number\u{2026}"),
             Some(Connect::Checking) if v.is_first => waiting("Setting up\u{2026}"),
+            Some(Connect::Checking) if v.by_sheet => waiting("Asking the server\u{2026}"),
             Some(Connect::Checking) => waiting("Looking for the other device\u{2026}"),
             Some(Connect::Copying) => waiting("Copying your data\u{2026}"),
             Some(Connect::Code { code, trouble, is_created, .. }) => {
@@ -314,8 +328,8 @@ impl Screen<RdHost> for SyncScreen {
                     y = para(p, m, "The server is set up. Now connect the other device.", y, ls, ui::accent(), true, 2) + 12.0;
                 }
                 match code {
-                    // Nobody has a number for the first device.
-                    _ if asks(v) => {}
+                    // Nobody has a number for the first device, or for a sheet.
+                    _ if asks(v) || v.by_sheet => {}
                     Some(c) => {
                         y = para(p, m, "On the other device, open the same page and type this number:", y, ls, ui::WHITE, false, 2);
                         ui::text_raw(p, c.digits.as_deref().unwrap_or_default(), X, y + 10.0, big, ui::accent(), ui::ALIGN_LEFT, true);
@@ -407,15 +421,27 @@ mod tests {
     #[test]
     fn a_new_tv_first_needs_a_server_and_then_an_answer() {
         assert_eq!(acts(&View::default(), false), [Act::Server, Act::Connect]);
-        assert_eq!(acts(&View::default(), true), [Act::Connect, Act::Create, Act::Server]);
+        assert_eq!(acts(&View::default(), true), [Act::Connect, Act::Create, Act::Recover, Act::Server]);
         let before = View { status: Some(Status { is_connected: false, ..connected(true, State::Local).status.unwrap() }), ..Default::default() };
-        assert_eq!(acts(&before, true), [Act::Connect, Act::Create, Act::Server, Act::Earlier]);
+        assert_eq!(acts(&before, true), [Act::Connect, Act::Create, Act::Recover, Act::Server, Act::Earlier]);
         assert!(acts(&before, true).len() <= ROWS);
     }
 
     #[test]
+    fn a_wrong_recovery_code_can_be_typed_again() {
+        let code = |by_sheet| View { by_sheet, ..at(Connect::Code { code: None, trouble: None, is_renewed: false, is_created: false }) };
+        assert_eq!(acts(&code(true), true), [Act::Recover, Act::Cancel]);
+        assert_eq!(acts(&code(false), true), [Act::Cancel, Act::Code, Act::Server]);
+        assert_eq!(sync::check_sheet("2e0s pzpt 2ead nn91 274x ywj0 8c00 o1f7"), None);
+        assert!(sync::check_sheet("2E0S-PZPT-2EAD-NN91-274X-YWJ0-8C00-01F8").is_some());
+        assert!(sync::check_sheet("123-456-789").is_some());
+    }
+
+    #[test]
     fn only_a_managing_tv_offers_what_it_may_do() {
-        assert_eq!(acts(&connected(true, State::Current), true), [Act::Close, Act::Connect, Act::Earlier, Act::Disconnect]);
+        let managing = acts(&connected(true, State::Current), true);
+        assert_eq!(managing, [Act::Close, Act::Connect, Act::Sheet, Act::Earlier, Act::Disconnect]);
+        assert!(managing.len() <= ROWS);
         assert_eq!(acts(&connected(true, State::Restored), true), [Act::Close, Act::UseRestored, Act::Disconnect]);
         for state in [State::Current, State::Restored] {
             assert_eq!(acts(&connected(false, state), true), [Act::Close, Act::Earlier, Act::Disconnect]);

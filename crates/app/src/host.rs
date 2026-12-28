@@ -42,6 +42,8 @@ pub enum Typing {
     /// The number or link of a device to share with.
     SyncCode,
     SyncPassword,
+    /// The code of a recovery sheet.
+    SyncSheet,
     /// The server where devices meet for that.
     SyncServer,
 }
@@ -139,6 +141,8 @@ pub enum RdArg {
     /// Settings › Sync › Earlier versions: the times, or what was different at one of them.
     Earlier,
     EarlierAt(i64),
+    /// Settings › Sync › Access code: makes one and shows it.
+    Sheet,
     /// One inbox message in full (by fullname).
     Message(String),
     /// A subreddit's info page: numbers, rules, sidebar. `from_feed`: opened from that
@@ -182,6 +186,7 @@ impl ScreenArg for RdArg {
             RdArg::Sync => 49,
             RdArg::Earlier => 50,
             RdArg::EarlierAt(_) => 51,
+            RdArg::Sheet => 52,
             RdArg::SubInfo { .. } => 40,
             RdArg::Profile(_) => 41,
             RdArg::CustomFeeds => 42,
@@ -312,6 +317,10 @@ pub enum RdFx {
     SyncUseRestored,
     SyncStop,
     SyncDisconnect,
+    /// Make a recovery sheet. An earlier one stops working.
+    MakeSheet,
+    /// The page left a sheet that it had shown, or a problem.
+    ForgetSheet,
     /// Read the earlier versions of what is shared.
     LoadEarlier,
     /// Make these records what they were at a time.
@@ -423,6 +432,7 @@ impl Mounter<RdHost> for Mount {
             RdArg::PostComments { id } => Box::new(post::PostScreen::new(entry, id.clone(), None).to_comments()),
             RdArg::Accounts => Box::new(settings::SettingsScreen::accounts(entry)),
             RdArg::Sync => Box::new(sync::SyncScreen::new(entry)),
+            RdArg::Sheet => Box::new(sheet::SheetScreen::new(entry)),
             RdArg::Earlier => Box::new(earlier::EarlierScreen::new(entry, None)),
             RdArg::EarlierAt(point) => Box::new(earlier::EarlierScreen::new(entry, Some(*point))),
             RdArg::Message(name) => Box::new(subs::MessageScreen::new(entry, name.clone())),
@@ -436,6 +446,7 @@ impl Mounter<RdHost> for Mount {
 
 /// Results workers post back to the main thread.
 enum Work {
+    Sheet(Result<crate::sync::Sheet, String>),
     Earlier(Result<Vec<crate::earlier::Earlier>, String>),
     Feed { epoch: u64, key: FeedKey, more: bool, result: Result<(Vec<Post>, Option<String>), rd_core::RdError> },
     /// A thread (by key) arrived: a preview's `partial` one, or a whole one to `merge` over the
@@ -794,6 +805,16 @@ impl AppRig {
     fn take(&mut self, w: Work) {
         let now = self.now_ms;
         match w {
+            Work::Sheet(result) => {
+                self.store.sheet = match result {
+                    Ok(sheet) => crate::sync::Making::Made(sheet),
+                    Err(e) => {
+                        crate::log(&format!("recovery sheet: {e}"));
+                        crate::sync::Making::Failed(e)
+                    }
+                };
+                self.sync.look_again();
+            }
             Work::Earlier(result) => {
                 if let Err(e) = &result {
                     crate::log(&format!("earlier versions: {e}"));
@@ -2257,6 +2278,7 @@ impl AppRig {
             Typing::Reply { parent, post } if !text.is_empty() => self.reply(from, parent, post, text),
             Typing::SignInCode if !text.is_empty() => self.signin_code(&text),
             Typing::SyncServer => self.sync.set_server(&mut self.store, &text),
+            Typing::SyncSheet if !text.is_empty() => self.sync.recover(&mut self.store, &text),
             Typing::SyncCode | Typing::SyncPassword => {
                 if let Some(c) = self.sync.connecting() {
                     c.enter(&text);
@@ -2790,6 +2812,20 @@ impl Rig<RdHost> for AppRig {
                 Some(c) => c.accept_restored(),
                 None => self.sync.confirm_restored(),
             },
+            RdFx::MakeSheet => {
+                // Two at once would leave one on the screen that does not work.
+                if let (Some(app), false) = (self.sync.app(), matches!(self.store.sheet, crate::sync::Making::Waiting)) {
+                    self.store.sheet = crate::sync::Making::Waiting;
+                    self.spawn(from, "sheet", move || Work::Sheet(crate::sync::make_sheet(&app)));
+                    self.store.bump();
+                }
+            }
+            RdFx::ForgetSheet => {
+                // One that nobody has seen yet stays, and the page shows it next time.
+                if !matches!(self.store.sheet, crate::sync::Making::Waiting) {
+                    self.store.sheet = Default::default();
+                }
+            }
             RdFx::LoadEarlier => {
                 self.store.earlier = None;
                 match self.sync.app() {

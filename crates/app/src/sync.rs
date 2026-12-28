@@ -77,6 +77,10 @@ pub struct View {
     pub step: Option<Step>,
     /// This TV is the first device, or tries to be.
     pub is_first: bool,
+    /// The user is connecting with a recovery sheet.
+    pub by_sheet: bool,
+    /// Someone with a recovery sheet can get in when every device is lost.
+    pub has_sheet: bool,
     /// Why the local copy could not be opened.
     pub broken: Option<String>,
 }
@@ -112,6 +116,7 @@ pub struct Sync {
     app: Option<App>,
     connecting: Option<Connecting>,
     is_first: bool,
+    by_sheet: bool,
     seen: u64,
     broken: Option<String>,
     /// The app's data when it was last the same as `had`.
@@ -264,6 +269,8 @@ impl Sync {
             devices: self.app.as_ref().map(App::devices).unwrap_or_default(),
             step,
             is_first: self.is_first,
+            by_sheet: self.by_sheet && self.connecting.is_some(),
+            has_sheet: self.app.as_ref().is_some_and(App::has_recovery_sheet),
             broken: self.broken.clone(),
         })
     }
@@ -321,6 +328,7 @@ impl Sync {
             self.open(store);
         }
         self.replaces = false;
+        self.by_sheet = false;
         if let Some(app) = &self.app {
             let connecting = app.connect();
             if first {
@@ -331,6 +339,27 @@ impl Sync {
             self.connecting = Some(connecting);
             self.is_first = first;
         }
+        self.seen = u64::MAX;
+    }
+
+    /// Connects with the code of a recovery sheet, or its link.
+    pub fn recover(&mut self, store: &mut Store, sheet: &str) {
+        if self.app.is_none() {
+            self.open(store);
+        }
+        self.replaces = false;
+        self.is_first = false;
+        if let Some(app) = &self.app {
+            let connecting = app.connect();
+            connecting.enter(sheet);
+            self.connecting = Some(connecting);
+            self.by_sheet = true;
+        }
+        self.seen = u64::MAX;
+    }
+
+    /// Something changed that the next look has to show.
+    pub fn look_again(&mut self) {
         self.seen = u64::MAX;
     }
 
@@ -471,6 +500,43 @@ pub fn state_text(state: State) -> &'static str {
     }
 }
 
+/// A recovery sheet that was just made. There is no other copy of the code, and it opens everything: it
+/// must not get into logs, messages or files.
+pub struct Sheet {
+    /// In groups of four.
+    pub code: String,
+    /// The content of the QR code.
+    pub link: String,
+    /// An earlier sheet may still work.
+    pub earlier_lingers: bool,
+}
+
+/// The page that makes one.
+#[derive(Default)]
+pub enum Making {
+    #[default]
+    No,
+    Waiting,
+    Failed(String),
+    /// It stays until it was on the screen: an earlier sheet does not work any more.
+    Made(Sheet),
+}
+
+/// Makes a recovery sheet. Waits for the network.
+pub fn make_sheet(app: &App) -> Result<Sheet, String> {
+    let new = app.new_recovery_sheet().map_err(|e| e.to_string())?;
+    if let Some(e) = &new.earlier_lingers {
+        crate::log(&format!("sync: an earlier recovery sheet may still work: {e}"));
+    }
+    Ok(Sheet { code: new.code.grouped().to_string(), link: new.link, earlier_lingers: new.earlier_lingers.is_some() })
+}
+
+/// The problem with a typed recovery code. It has a checksum, so this finds typing mistakes.
+pub fn check_sheet(typed: &str) -> Option<&'static str> {
+    // Which server does not matter here.
+    kybisis_client::read_sheet(typed, Some("")).err().map(|_| "That is not an access code. It has 32 letters and digits: look for a typing mistake")
+}
+
 /// What went wrong while connecting, for the user.
 pub fn trouble_text(trouble: Trouble) -> &'static str {
     match trouble {
@@ -481,7 +547,7 @@ pub fn trouble_text(trouble: Trouble) -> &'static str {
         Trouble::Because(Reason::Declined) => "The other device said no",
         Trouble::Because(Reason::NoRelay) => "Enter the server's address first",
         Trouble::Because(Reason::OtherApp) => "That belongs to another app",
-        Trouble::Because(Reason::OldSheet) => "The server does not know this recovery sheet",
+        Trouble::Because(Reason::OldSheet) => "The server does not know this access code. A newer one may have replaced it, or it is from another server",
         Trouble::Offline => "The server cannot be reached",
         Trouble::NotAdmin => "This TV may not add devices. Use the device that manages the others",
         Trouble::NoVault => "Neither device is connected yet. Choose “This is the first device” on one of them",

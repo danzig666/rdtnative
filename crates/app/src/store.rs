@@ -583,6 +583,8 @@ pub struct Store {
     pub signin_lost: bool,
     /// The sharing with other devices.
     pub sync: crate::sync::View,
+    /// The recovery sheet that is being made or shown.
+    pub sheet: crate::sync::Making,
     /// Earlier versions of what is shared, while their pages are open. None: still being read.
     pub earlier: Option<Vec<crate::earlier::Earlier>>,
 }
@@ -641,6 +643,7 @@ impl Store {
             hidden: None,
             signin_lost: false,
             sync: Default::default(),
+            sheet: Default::default(),
             earlier: None,
         }
     }

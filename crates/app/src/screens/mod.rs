@@ -10,6 +10,7 @@ pub mod post;
 pub mod profile;
 pub mod reader;
 pub mod settings;
+pub mod sheet;
 pub mod signin;
 pub mod subinfo;
 pub mod slideshow;
