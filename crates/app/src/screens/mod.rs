@@ -1,6 +1,7 @@
 pub mod api;
 pub mod common;
 pub mod ctree;
+pub mod devices;
 pub mod earlier;
 pub mod feed;
 pub mod keyboard;

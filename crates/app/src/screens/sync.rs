@@ -16,7 +16,7 @@ use std::time::Instant;
 
 const G: GroupId = GroupId(1);
 const BASE: u32 = 0x1000_0000;
-const ROWS: usize = 5;
+const ROWS: usize = 6;
 const X: f32 = 160.0;
 /// The left side.
 const W: f32 = 940.0;
@@ -36,6 +36,7 @@ enum Act {
     UseRestored,
     Disconnect,
     Earlier,
+    Devices,
     /// Make a recovery sheet.
     Sheet,
     /// Connect with one.
@@ -47,9 +48,9 @@ fn acts(v: &sync::View, has_server: bool) -> &'static [Act] {
     match &v.step {
         None if v.is_removed() => &[Act::Close, Act::Disconnect],
         None if v.asks_restored() => &[Act::Close, Act::UseRestored, Act::Disconnect],
-        None if v.is_admin() => &[Act::Close, Act::Connect, Act::Sheet, Act::Earlier, Act::Disconnect],
+        None if v.is_admin() => &[Act::Close, Act::Connect, Act::Devices, Act::Sheet, Act::Earlier, Act::Disconnect],
         // Only the device that manages the others can add one.
-        None if v.is_connected() => &[Act::Close, Act::Earlier, Act::Disconnect],
+        None if v.is_connected() => &[Act::Close, Act::Devices, Act::Earlier, Act::Disconnect],
         // It was connected before, or tried to.
         None if v.status.is_some() && has_server => &[Act::Connect, Act::Create, Act::Recover, Act::Server, Act::Earlier],
         None if v.status.is_some() => &[Act::Server, Act::Connect, Act::Earlier],
@@ -137,6 +138,7 @@ impl SyncScreen {
                 Act::Different => Row::new("Not the same number"),
                 Act::UseRestored => Row::new("Go on with this server").icon(Icon::Check),
                 Act::Earlier => Row::new("Earlier versions").icon(Icon::Repeat),
+                Act::Devices => Row::new("Devices").icon(Icon::List).value(st.sync.devices.len().to_string()),
                 Act::Sheet => Row::new("Access code").icon(Icon::Key).value(crate::i18n::tr(if st.sync.has_sheet { "Made" } else { "None" }).to_string()),
                 Act::Recover if st.sync.step.is_some() => Row::new("Type the access code").icon(Icon::Key),
                 Act::Recover => Row::new("I have an access code").icon(Icon::Key),
@@ -163,6 +165,7 @@ impl SyncScreen {
             Act::Same(merge) => fx.push(Fx::App(RdFx::SyncConfirm(merge))),
             Act::Different => fx.push(Fx::App(RdFx::SyncDecline)),
             Act::UseRestored => fx.push(Fx::App(RdFx::SyncUseRestored)),
+            Act::Devices => fx.push(Fx::Nav(NavOp::Push(RdArg::Devices))),
             Act::Sheet => fx.push(Fx::Nav(NavOp::Push(RdArg::Sheet))),
             Act::Recover => fx.push(Fx::Nav(NavOp::Push(RdArg::Type(Typing::SyncSheet)))),
             Act::Earlier => fx.push(Fx::Nav(NavOp::Push(RdArg::Earlier))),
@@ -440,11 +443,11 @@ mod tests {
     #[test]
     fn only_a_managing_tv_offers_what_it_may_do() {
         let managing = acts(&connected(true, State::Current), true);
-        assert_eq!(managing, [Act::Close, Act::Connect, Act::Sheet, Act::Earlier, Act::Disconnect]);
+        assert_eq!(managing, [Act::Close, Act::Connect, Act::Devices, Act::Sheet, Act::Earlier, Act::Disconnect]);
         assert!(managing.len() <= ROWS);
         assert_eq!(acts(&connected(true, State::Restored), true), [Act::Close, Act::UseRestored, Act::Disconnect]);
         for state in [State::Current, State::Restored] {
-            assert_eq!(acts(&connected(false, state), true), [Act::Close, Act::Earlier, Act::Disconnect]);
+            assert_eq!(acts(&connected(false, state), true), [Act::Close, Act::Devices, Act::Earlier, Act::Disconnect]);
         }
         // Also one that managed the others until it was removed.
         for was_admin in [true, false] {

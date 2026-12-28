@@ -583,6 +583,9 @@ pub struct Store {
     pub signin_lost: bool,
     /// The sharing with other devices.
     pub sync: crate::sync::View,
+    /// The device that is being removed, and what went wrong with the last one.
+    pub removing: Option<crate::devices::Key>,
+    pub not_removed: Option<(crate::devices::Key, String)>,
     /// The recovery sheet that is being made or shown.
     pub sheet: crate::sync::Making,
     /// Earlier versions of what is shared, while their pages are open. None: still being read.
@@ -643,6 +646,8 @@ impl Store {
             hidden: None,
             signin_lost: false,
             sync: Default::default(),
+            removing: None,
+            not_removed: None,
             sheet: Default::default(),
             earlier: None,
         }

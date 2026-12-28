@@ -381,6 +381,13 @@ pub fn clock(p: Painter, x: f32, y: f32) {
 }
 
 /// A date and time by the TV's clock.
+/// The day only.
+pub fn date(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let (y, m, d) = rd_core::listing::utc_date((secs + local_offset(secs)) as _);
+    crate::i18n::full_date(y, m, d)
+}
+
 pub fn date_time(ms: u64) -> String {
     let secs = (ms / 1000) as i64;
     let local = secs + local_offset(secs);

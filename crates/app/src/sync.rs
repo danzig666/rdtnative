@@ -6,10 +6,11 @@
 //! in `sync.db`: once per frame, what the user changed goes there, and what arrived from elsewhere
 //! comes back. `shared.rs` has the form of the records.
 
+use crate::devices::Device;
 use crate::prefs::Prefs;
 use crate::shared::{self, News, Then};
 use crate::store::{self, Store};
-use kybisis_client::{App, Connecting, Content, DeviceInfo, Error, Options, Reason, State, Status, Step, Transport, Trouble};
+use kybisis_client::{App, Connecting, Content, Error, Options, Reason, State, Status, Step, Transport, Trouble};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -72,7 +73,7 @@ pub fn asks(step: &Step) -> bool {
 #[derive(Clone, Default)]
 pub struct View {
     pub status: Option<Status>,
-    pub devices: Vec<DeviceInfo>,
+    pub devices: Vec<Device>,
     /// While the user is connecting a device.
     pub step: Option<Step>,
     /// This TV is the first device, or tries to be.
@@ -222,6 +223,9 @@ impl Sync {
             self.filled = true;
             news.prefs = true;
         }
+        if self.filled && status.state == State::Current {
+            crate::devices::note(app, now_ms())?;
+        }
         self.put_opened();
         let (read, seen) = shared::take_posts(app, &mut self.days, &mut store.read, &mut store.seen)?;
         if read {
@@ -266,7 +270,7 @@ impl Sync {
         self.is_first &= !matches!(step, None | Some(Step::Code { .. })) || step.as_ref().is_some_and(asks);
         Some(View {
             status: self.app.as_ref().map(App::status),
-            devices: self.app.as_ref().map(App::devices).unwrap_or_default(),
+            devices: self.app.as_ref().map(crate::devices::list).unwrap_or_default(),
             step,
             is_first: self.is_first,
             by_sheet: self.by_sheet && self.connecting.is_some(),
@@ -356,6 +360,12 @@ impl Sync {
             self.by_sheet = true;
         }
         self.seen = u64::MAX;
+    }
+
+    /// Asks the server now what is new. Otherwise that happens about once an hour.
+    pub fn refresh(&self) {
+        // Kybisis does so whenever somebody starts looking.
+        self.set_visible(true);
     }
 
     /// Something changed that the next look has to show.

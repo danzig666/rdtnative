@@ -115,6 +115,7 @@ fn spec(t: &Typing) -> (String, String, String, usize) {
         Typing::Reply { .. } => ("Reply".into(), "\u{21B5} starts a new line. Done sends it.".into(), "Write a reply\u{2026}".into(), rd_phone::MULTILINE_MAX_LEN),
         Typing::SignInCode => ("Sign-in code".into(), "The address you copied after Allow, or just the code: the part after code= in it.".into(), "https://\u{2026}?code=\u{2026}".into(), 2048),
         Typing::SyncCode => ("The other device's number".into(), "The number it shows, or its link. A setup link works too.".into(), "123-456-789".into(), 2048),
+        Typing::DeviceName(_) => ("Name of the device".into(), "All your connected devices show it. Empty brings back the first one.".into(), "Living room".into(), crate::devices::NAME_MAX),
         Typing::SyncSheet => ("The access code".into(), "32 letters and digits, from the page \u{201c}Access code\u{201d} of another device. The link from its QR code works too.".into(), "ABCD-1234-\u{2026}".into(), 2048),
         Typing::SyncPassword => ("The server's password".into(), "Whoever runs the server knows it. A setup link works too.".into(), String::new(), 2048),
         Typing::SyncServer => ("Kybisis server".into(), "Its address, the same on each device. Empty forgets it.".into(), "sync.example.org".into(), 200),

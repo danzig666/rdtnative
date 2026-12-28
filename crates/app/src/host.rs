@@ -44,6 +44,7 @@ pub enum Typing {
     SyncPassword,
     /// The code of a recovery sheet.
     SyncSheet,
+    DeviceName(crate::devices::Key),
     /// The server where devices meet for that.
     SyncServer,
 }
@@ -97,6 +98,8 @@ pub enum Confirm {
     NewClientId,
     /// Stop sharing with other devices.
     SyncLeave,
+    /// End the access of another device: its key and name.
+    RemoveDevice(crate::devices::Key, String),
 }
 
 /// What a navigation entry shows.
@@ -143,6 +146,9 @@ pub enum RdArg {
     EarlierAt(i64),
     /// Settings › Sync › Access code: makes one and shows it.
     Sheet,
+    /// Settings › Sync › Devices, and one of them.
+    Devices,
+    Device(crate::devices::Key),
     /// One inbox message in full (by fullname).
     Message(String),
     /// A subreddit's info page: numbers, rules, sidebar. `from_feed`: opened from that
@@ -187,6 +193,8 @@ impl ScreenArg for RdArg {
             RdArg::Earlier => 50,
             RdArg::EarlierAt(_) => 51,
             RdArg::Sheet => 52,
+            RdArg::Devices => 53,
+            RdArg::Device(_) => 54,
             RdArg::SubInfo { .. } => 40,
             RdArg::Profile(_) => 41,
             RdArg::CustomFeeds => 42,
@@ -317,6 +325,8 @@ pub enum RdFx {
     SyncUseRestored,
     SyncStop,
     SyncDisconnect,
+    /// End the access of another device.
+    RemoveDevice(crate::devices::Key),
     /// Make a recovery sheet. An earlier one stops working.
     MakeSheet,
     /// The page left a sheet that it had shown, or a problem.
@@ -419,6 +429,7 @@ impl Mounter<RdHost> for Mount {
                     Typing::ImgurId => cx.views.store.prefs.imgur_client_id.clone().unwrap_or_default(),
                     Typing::Reply { parent, .. } => cx.views.store.draft_for(parent).unwrap_or_default().to_string(),
                     Typing::IdleSub => cx.views.store.prefs.idle_sub.clone().unwrap_or_default(),
+                    Typing::DeviceName(key) => cx.views.store.sync.devices.iter().find(|d| d.key == *key).map(|d| d.name.clone()).unwrap_or_default(),
                     Typing::SyncServer => cx.views.store.prefs.sync_server.clone().unwrap_or_default(),
                     _ => String::new(),
                 };
@@ -432,6 +443,8 @@ impl Mounter<RdHost> for Mount {
             RdArg::PostComments { id } => Box::new(post::PostScreen::new(entry, id.clone(), None).to_comments()),
             RdArg::Accounts => Box::new(settings::SettingsScreen::accounts(entry)),
             RdArg::Sync => Box::new(sync::SyncScreen::new(entry)),
+            RdArg::Devices => Box::new(devices::DevicesScreen::new(entry, None)),
+            RdArg::Device(key) => Box::new(devices::DevicesScreen::new(entry, Some(*key))),
             RdArg::Sheet => Box::new(sheet::SheetScreen::new(entry)),
             RdArg::Earlier => Box::new(earlier::EarlierScreen::new(entry, None)),
             RdArg::EarlierAt(point) => Box::new(earlier::EarlierScreen::new(entry, Some(*point))),
@@ -446,6 +459,7 @@ impl Mounter<RdHost> for Mount {
 
 /// Results workers post back to the main thread.
 enum Work {
+    Removed(crate::devices::Key, Result<(), String>),
     Sheet(Result<crate::sync::Sheet, String>),
     Earlier(Result<Vec<crate::earlier::Earlier>, String>),
     Feed { epoch: u64, key: FeedKey, more: bool, result: Result<(Vec<Post>, Option<String>), rd_core::RdError> },
@@ -805,6 +819,14 @@ impl AppRig {
     fn take(&mut self, w: Work) {
         let now = self.now_ms;
         match w {
+            Work::Removed(key, result) => {
+                self.store.removing = None;
+                if let Err(e) = &result {
+                    crate::log(&format!("sync: removing a device: {e}"));
+                }
+                self.store.not_removed = result.err().map(|e| (key, e));
+                self.sync.look_again();
+            }
             Work::Sheet(result) => {
                 self.store.sheet = match result {
                     Ok(sheet) => crate::sync::Making::Made(sheet),
@@ -2278,6 +2300,11 @@ impl AppRig {
             Typing::Reply { parent, post } if !text.is_empty() => self.reply(from, parent, post, text),
             Typing::SignInCode if !text.is_empty() => self.signin_code(&text),
             Typing::SyncServer => self.sync.set_server(&mut self.store, &text),
+            Typing::DeviceName(key) => {
+                if let Some(Err(e)) = self.sync.app().map(|app| crate::devices::rename(&app, &key, &text)) {
+                    self.store.toast(format!("{} {e}", crate::i18n::tr("This could not be saved:")), self.now_ms);
+                }
+            }
             Typing::SyncSheet if !text.is_empty() => self.sync.recover(&mut self.store, &text),
             Typing::SyncCode | Typing::SyncPassword => {
                 if let Some(c) = self.sync.connecting() {
@@ -2795,7 +2822,10 @@ impl Rig<RdHost> for AppRig {
                 }
                 self.store.bump();
             }
-            RdFx::SyncShown => self.listen(from),
+            RdFx::SyncShown => {
+                self.listen(from);
+                self.sync.refresh();
+            }
             RdFx::SyncStart(first) => self.sync.start(&mut self.store, first),
             RdFx::SyncStop => self.sync.stop(),
             RdFx::SyncDisconnect => {
@@ -2812,6 +2842,14 @@ impl Rig<RdHost> for AppRig {
                 Some(c) => c.accept_restored(),
                 None => self.sync.confirm_restored(),
             },
+            RdFx::RemoveDevice(key) => {
+                if let (Some(app), None) = (self.sync.app(), self.store.removing) {
+                    self.store.removing = Some(key);
+                    self.store.not_removed = None;
+                    self.spawn(from, "remove", move || Work::Removed(key, crate::devices::remove(&app, &key).map_err(|e| e.to_string())));
+                    self.store.bump();
+                }
+            }
             RdFx::MakeSheet => {
                 // Two at once would leave one on the screen that does not work.
                 if let (Some(app), false) = (self.sync.app(), matches!(self.store.sheet, crate::sync::Making::Waiting)) {
